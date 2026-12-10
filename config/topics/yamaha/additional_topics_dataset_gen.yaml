@@ -1,0 +1,61 @@
+# Stereo camera topics
+- name: multisense_right_rect_intrinsics
+  group: sensors
+  topic: /multisense/right/image_rect/camera_info
+  type: Intrinsics
+  max_age: 1.
+  optional: true
+  args: {}
+
+- name: multisense_right_rect
+  group: sensors
+  topic: /multisense/right/image_rect
+  type: Image
+  max_age: 1.
+  parallel_workers: 4
+  optional: true
+  args: {}
+
+- name: multisense_right_camera_info
+  group: sensors
+  topic: /multisense/right/image_rect/camera_info
+  type: CameraInfo
+  max_age: 1.
+  optional: true
+  args: {}
+
+- name: multisense_left_rect
+  group: sensors
+  topic: /multisense/left/image_rect
+  type: Image
+  max_age: 1.
+  parallel_workers: 4
+  optional: true
+  args: {}
+
+- name: roughness
+  group: traversability
+  topic: /traversability_cost
+  type: Float32
+  max_age: 1.
+  optional: true
+  args: {}
+
+- name: odometry
+  group: rtk_odometry_spoof
+  topic: /rtk_odometry_spoof/odometry
+  type: OdomRBState
+  max_age: 1.
+  optional: true
+  args:
+    interpolation:
+      type: MATCH_TOPIC
+      topic: super_odometry/odometry
+
+- name: pointcloud_in_odom
+  group: rtk_odometry_spoof
+  topic: /rtk_odometry_spoof/velodyne_cloud_registered
+  type: PointCloud
+  max_age: 1.
+  optional: true
+  args: {}
