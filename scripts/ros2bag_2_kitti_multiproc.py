@@ -287,7 +287,7 @@ def process_cvt_entry_wrapper(args_tuple):
                             torch_data = torch_dtype.from_rosmsg(msg)
 
                         for local_idx, global_idx in zip(local_idxs, global_idxs):
-                            if parsed_args.fill_missing_stamps and torch_data.stamp == -1:
+                            if parsed_args.fill_missing_stamps and torch_data.stamp in (-1, 0):
                                 torch_data.stamp = topic_times[local_idx]
                             torch_data.to_kitti(base_dir, global_idx)
                     except Exception:
@@ -414,13 +414,12 @@ if __name__ == '__main__':
             msg = reader.deserialize(rawdata, connection.msgtype)
             topic = connection.topic
 
+            msg_time = timestamp * 1e-9  # bag time unless the header has a stamp
             if hasattr(msg, "header") and not args.use_bag_time:
                 stamp_time = stamp_to_time(msg.header.stamp)
                 if stamp_time != 0:
                     msg_time = stamp_time
                 frame_list.add(msg.header.frame_id)
-            else:
-                msg_time = timestamp * 1e-9
 
             if hasattr(msg, "child_frame_id"):
                 frame_list.add(msg.child_frame_id)
