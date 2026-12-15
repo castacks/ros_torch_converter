@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation as R
 from tartandriver_utils.geometry_utils import TrajectoryInterpolator, MultiDimensionalInterpolator
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, update_row_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, update_row_file, read_info_file, read_timestamp_file, get_torch_dtype
 
 from nav_msgs.msg import Odometry
 
@@ -52,7 +52,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
             covariance (bool): also interpolate interp_covariance.txt, linear
                 per element between the two nearest messages
         Returns:
-            out (OdomRBStateTorch): state [13]
+            out (OdomRBStateTorch): float64 state [13]
         """
         data_fp = os.path.join(base_dir, 'interp_data.txt')
         timestamp_fp = os.path.join(base_dir, 'interp_timestamps.txt')
@@ -64,7 +64,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         data = interp(target_timestamp)
 
         child_frame_id = read_info_file(base_dir,  'child_frame_id')
-        out = OdomRBStateTorch.from_numpy(data, child_frame_id).to(device)
+        out = OdomRBStateTorch.from_torch(torch.tensor(data, dtype=torch.float64, device=device), child_frame_id)
         out.stamp = target_timestamp
         out.frame_id = read_info_file(base_dir,  'frame_id')
 
@@ -88,14 +88,15 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
 
         Args:
             msg (Odometry): message to convert
-            dtype (torch.dtype): float64 keeps GPS / RTK positions exact e.g.
-                4479766.171, float32 rounds them to a 0.25-0.5 m grid
+            dtype (str | torch.dtype): 'float64' keeps positions in a global frame
+                exact e.g. 4479766.171, float32 rounds them to a 0.25-0.5 m grid
             covariance (bool): keep the msg covariances. Only for topics that
                 fill them e.g. novatel, gq7. Super odometry does not
         Returns:
             res (OdomRBStateTorch): state [13]
         """
         res = OdomRBStateTorch(device=device)
+        dtype = get_torch_dtype(dtype)
 
         res.state = torch.tensor([
             msg.pose.pose.position.x,
@@ -193,11 +194,11 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
             idx (int): frame to read
             covariance (bool): also read covariance.txt
         Returns:
-            rbst (OdomRBStateTorch): state [13]
+            rbst (OdomRBStateTorch): float64 state [13]
         """
         fp = os.path.join(base_dir, "data.txt")
         state = np.loadtxt(fp).reshape(-1, 13)[idx]
-        state = torch.tensor(state, dtype=torch.float, device=device)
+        state = torch.tensor(state, dtype=torch.float64, device=device)
 
         child_frame_id = read_info_file(base_dir, 'child_frame_id')
 
@@ -215,7 +216,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
     def from_kitti_multi(base_dir, idxs, device='cpu'):
         fp = os.path.join(base_dir, "data.txt")
         states = np.loadtxt(fp).reshape(-1, 13)[idxs]
-        states = torch.tensor(states, dtype=torch.float, device=device)
+        states = torch.tensor(states, dtype=torch.float64, device=device)
 
         stamps = read_timestamp_file(base_dir, idxs)
         frame_id = read_info_file(base_dir, 'frame_id')
@@ -226,11 +227,11 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         return rbsts
 
     def rand_init(device='cpu'):
-        x = torch.rand(13)
+        x = torch.rand(13, dtype=torch.float64)
 
         angs = np.random.rand(3) * 2*np.pi
         q = R.from_euler('xyz', angs).as_quat()
-        q = torch.tensor(q, dtype=torch.float, device=device)
+        q = torch.tensor(q, dtype=torch.float64, device=device)
         x[3:7] = q
 
         rbst = OdomRBStateTorch.from_torch(x, 'random_child')

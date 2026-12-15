@@ -5,6 +5,7 @@
   max_age: 1.
   optional: true
   args:
+    dtype: float64
     covariance: true
     interpolation:
       type: MATCH_TOPIC

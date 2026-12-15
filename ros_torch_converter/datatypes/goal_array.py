@@ -3,7 +3,7 @@ import torch
 import numpy as np
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file, get_torch_dtype
 
 from geometry_msgs.msg import PoseArray, Pose, Point
 
@@ -12,6 +12,9 @@ from tartandriver_utils.ros_utils import stamp_to_time, time_to_stamp
 class GoalArrayTorch(TorchCoordinatorDataType):
     """
     Set of xyz coordinate goals
+
+    Attributes:
+        goals (Tensor): xyz in frame_id [N x 3]
     """
     to_rosmsg_type = PoseArray
     from_rosmsg_type = PoseArray
@@ -27,16 +30,29 @@ class GoalArrayTorch(TorchCoordinatorDataType):
         gat.goals = goals
         return gat
 
-    def from_rosmsg(msg, device='cpu'):
+    def from_rosmsg(msg, device='cpu', dtype=torch.float):
+        """
+        Convert a PoseArray message to goals
+
+        Args:
+            msg (PoseArray): message to convert
+            dtype (str | torch.dtype): 'float64' keeps goals in a global frame
+                exact e.g. /next_waypoints/gps at 4.48e6 m, where float32
+                steps by 0.5 m
+        Returns:
+            res (GoalArrayTorch): goals [N x 3]
+        """
         res = GoalArrayTorch(device)
-        
+        dtype = get_torch_dtype(dtype)
+        res.goals = res.goals.to(dtype)
+
         for pose in msg.poses:
             new_goal = torch.tensor([
                 pose.position.x,
                 pose.position.y,
                 pose.position.z
             ], 
-            device=res.device).float().reshape(1, 3)
+            device=res.device, dtype=dtype).reshape(1, 3)
 
             res.goals = torch.cat([res.goals, new_goal], dim=0)
 
@@ -71,7 +87,7 @@ class GoalArrayTorch(TorchCoordinatorDataType):
     def from_kitti(base_dir, idx, device='cpu'):
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = np.loadtxt(fp)
-        data = torch.tensor(data, dtype=torch.float, device=device)
+        data = torch.tensor(data, dtype=torch.float64, device=device)
 
         gat = GoalArrayTorch.from_torch(data)
         
@@ -81,7 +97,7 @@ class GoalArrayTorch(TorchCoordinatorDataType):
         return gat
     
     def rand_init(device='cpu'):
-        goals = torch.rand(10, 3, device=device)
+        goals = torch.rand(10, 3, dtype=torch.float64, device=device)
         gat = GoalArrayTorch.from_torch(goals)
 
         gat.frame_id = 'random'

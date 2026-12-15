@@ -17,6 +17,7 @@ from ros_torch_converter.utils import (
     update_row_file,
     read_info_file,
     read_timestamp_file,
+    get_torch_dtype,
 )
 
 class ImuTorch(TorchCoordinatorDataType):
@@ -354,8 +355,19 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
         self.stamp = 0.0
         self.frame_id = ""
 
-    def from_rosmsg(msg, device="cpu"):
+    def from_rosmsg(msg, device="cpu", dtype=torch.float32):
+        """
+        Convert a PoseWithCovarianceStamped message to a pose
+
+        Args:
+            msg (PoseWithCovarianceStamped): message to convert
+            dtype (str | torch.dtype): 'float64' keeps positions in a global
+                frame exact, float32 steps by 0.5 m at 4.48e6 m
+        Returns:
+            res (PoseWithCovarianceTorch): position [3], orientation [4]
+        """
         res = PoseWithCovarianceTorch(device)
+        dtype = get_torch_dtype(dtype)
         res.position = torch.tensor(
             [
                 msg.pose.pose.position.x,
@@ -363,7 +375,7 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
                 msg.pose.pose.position.z,
             ],
             device=device,
-            dtype=torch.float32,
+            dtype=dtype,
         )
         res.orientation = torch.tensor(
             [
@@ -373,7 +385,7 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
                 msg.pose.pose.orientation.w,
             ],
             device=device,
-            dtype=torch.float32,
+            dtype=dtype,
         )
         res.stamp = stamp_to_time(msg.header.stamp)
         res.frame_id = msg.header.frame_id
@@ -389,7 +401,7 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
 
     def from_kitti(base_dir, idx, device="cpu"):
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
-        data = torch.tensor(np.loadtxt(fp), device=device, dtype=torch.float32)
+        data = torch.tensor(np.loadtxt(fp), device=device, dtype=torch.float64)
 
         res = PoseWithCovarianceTorch(device=device)
         res.position = data[:3]
@@ -430,8 +442,8 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
 
     def rand_init(device="cpu"):
         res = PoseWithCovarianceTorch(device=device)
-        res.position = torch.randn(3, device=device)
-        res.orientation = torch.randn(4, device=device)
+        res.position = torch.randn(3, dtype=torch.float64, device=device)
+        res.orientation = torch.randn(4, dtype=torch.float64, device=device)
         res.orientation = res.orientation / torch.norm(res.orientation)  # normalize
         res.stamp = np.random.rand()
         res.frame_id = "random"

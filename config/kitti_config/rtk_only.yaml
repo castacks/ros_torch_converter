@@ -17,4 +17,5 @@
       topic: /rtk_gps/ekf/odometry_earth
       type: OdomRBState
       max_age: 1.
-      args: {}
+      args:
+        dtype: float64

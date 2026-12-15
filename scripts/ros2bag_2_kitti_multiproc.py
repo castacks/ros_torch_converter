@@ -9,7 +9,6 @@ from threading import Thread
 import sys
 
 import numpy as np
-import torch
 import matplotlib.pyplot as plt
 
 from pathlib import Path
@@ -50,10 +49,6 @@ GROUP_COLORS = {
 }
 
 # from_rosmsg kwargs per msgtype when writing a dataset
-dataset_kwargs = {
-    'OdomRBState': {'dtype': torch.float64},  # float32 costs up to 0.25 m on GPS / RTK positions
-}
-
 def group_color(group):
     return GROUP_COLORS.get(group, GRAY)
 
@@ -246,7 +241,7 @@ def process_cvt_entry_wrapper(args_tuple):
                 return ckey, shard_id, checks, 0
 
             torch_dtype = str_to_cvt_class[msgtype]
-            kwargs = dataset_kwargs.get(msgtype, {}) | cinfo['args']
+            kwargs = cinfo['args']
             start = time.time()
             last_idx = -1
             processed_count = 0

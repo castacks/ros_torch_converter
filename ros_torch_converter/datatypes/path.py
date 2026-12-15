@@ -3,7 +3,7 @@ import torch
 import numpy as np
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file, get_torch_dtype
 
 from geometry_msgs.msg import PoseStamped, Pose, Point, Quaternion
 from nav_msgs.msg import Path
@@ -31,8 +31,19 @@ class PathTorch(TorchCoordinatorDataType):
         pat.poses = poses
         return pat
     
-    def from_rosmsg(msg, device='cpu'):
+    def from_rosmsg(msg, device='cpu', dtype=torch.float):
+        """
+        Convert a Path message to poses
+
+        Args:
+            msg (Path): message to convert
+            dtype (str | torch.dtype): 'float64' keeps poses in a global frame
+                exact, float32 steps by 0.5 m at 4.48e6 m
+        Returns:
+            pat (PathTorch): poses as x, y, z, qx, qy, qz, qw [N x 7]
+        """
         pat = PathTorch(device=device)
+        dtype = get_torch_dtype(dtype)
         poses = []
         for _pose in msg.poses:
             poses.append(torch.tensor([
@@ -43,7 +54,7 @@ class PathTorch(TorchCoordinatorDataType):
                 _pose.pose.orientation.y,
                 _pose.pose.orientation.z,
                 _pose.pose.orientation.w,
-            ]))
+            ], dtype=dtype))
         poses = torch.stack(poses, dim=0)
 
         pat.poses = poses.to(device)
@@ -84,7 +95,7 @@ class PathTorch(TorchCoordinatorDataType):
     def from_kitti(base_dir, idx, device='cpu'):
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = np.loadtxt(fp)
-        data = torch.tensor(data, dtype=torch.float, device=device)
+        data = torch.tensor(data, dtype=torch.float64, device=device)
 
         gat = PathTorch.from_torch(data)
         
@@ -94,7 +105,7 @@ class PathTorch(TorchCoordinatorDataType):
         return gat
     
     def rand_init(device='cpu'):
-        goals = torch.rand(10, 7, device=device)
+        goals = torch.rand(10, 7, dtype=torch.float64, device=device)
         gat = PathTorch.from_torch(goals)
 
         gat.frame_id = 'random'

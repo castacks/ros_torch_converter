@@ -1,10 +1,22 @@
 import os
 import yaml
 import numpy as np
+import torch
 
 import warnings
 
 from tartandriver_utils.os_utils import load_yaml, save_yaml
+
+def get_torch_dtype(dtype) -> torch.dtype:
+    """
+    Get a torch dtype from its name, so a topic config can ask for one
+
+    Args:
+        dtype (str | torch.dtype): e.g. 'float64', torch.float32
+    Returns:
+        dtype (torch.dtype): e.g. torch.float64
+    """
+    return getattr(torch, dtype) if isinstance(dtype, str) else dtype
 
 def update_info_file(base_dir, key, value):
     info_fp = os.path.join(base_dir, 'info.yaml')

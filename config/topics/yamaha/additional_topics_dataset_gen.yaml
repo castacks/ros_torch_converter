@@ -48,6 +48,7 @@
   max_age: 1.
   optional: true
   args:
+    dtype: float64
     interpolation:
       type: MATCH_TOPIC
       topic: super_odometry/odometry

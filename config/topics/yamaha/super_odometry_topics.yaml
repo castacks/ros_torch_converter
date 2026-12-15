@@ -4,6 +4,7 @@
   type: OdomRBState
   max_age: 1.
   args:
+    dtype: float64
     interpolation:
       type: UNCHANGED
 

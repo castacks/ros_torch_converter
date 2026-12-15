@@ -20,7 +20,8 @@
   type: Path
   max_age: 1.
   optional: true
-  args: {}
+  args:
+    dtype: float64
 
 - name: track_path_full
   group: autonomy
@@ -28,7 +29,8 @@
   type: Path
   max_age: 1.
   optional: true
-  args: {}
+  args:
+    dtype: float64
 
 - name: waypoints_gps
   group: autonomy
@@ -36,7 +38,8 @@
   type: GoalArray
   max_age: 1.
   optional: true
-  args: {}
+  args:
+    dtype: float64
 
 - name: waypoints_odom
   group: autonomy
@@ -44,4 +47,5 @@
   type: GoalArray
   max_age: 1.
   optional: true
-  args: {}
+  args:
+    dtype: float64
