@@ -78,6 +78,31 @@ def read_timestamp_file(base_dir, idx, allow_missing=True, file='timestamps.txt'
         return timestamps[idx]
 
 
+def update_row_file(fp: str, idx: int, row: np.ndarray):
+    """
+    Write one frame's row into a per-frame text file
+
+    Frames not written yet are nan rows.
+
+    Args:
+        fp (str): file with one row per frame e.g. <topic dir>/data.txt
+        idx (int): frame to write
+        row (ndarray): values of that frame [D]
+    """
+    n_cols = row.shape[0]
+    if os.path.exists(fp):
+        data = np.loadtxt(fp).reshape(-1, n_cols)  # reshape for 1-row data
+    else:
+        data = np.full((idx + 1, n_cols), np.nan)
+
+    if data.shape[0] < idx + 1:
+        pad = np.full((idx + 1 - data.shape[0], n_cols), np.nan)
+        data = np.concatenate([data, pad], axis=0)
+
+    data[idx] = row
+    np.savetxt(fp, data)
+
+
 def pad_remaining_rows(fp: str, n_rows: int):
     """
     Pad a per-frame text file with nan rows up to the dataset frame count

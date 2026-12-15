@@ -9,6 +9,7 @@ from threading import Thread
 import sys
 
 import numpy as np
+import torch
 import matplotlib.pyplot as plt
 
 from pathlib import Path
@@ -46,6 +47,11 @@ GROUP_COLORS = {
     'controls':       '\033[96m',  # Bright cyan
     'sensors':        '\033[94m',  # Bright blue
     'super_odometry': '\033[95m',  # Bright magenta
+}
+
+# from_rosmsg kwargs per msgtype when writing a dataset
+dataset_kwargs = {
+    'OdomRBState': {'dtype': torch.float64},  # float32 costs up to 0.25 m on GPS / RTK positions
 }
 
 def group_color(group):
@@ -240,6 +246,7 @@ def process_cvt_entry_wrapper(args_tuple):
                 return ckey, shard_id, checks, 0
 
             torch_dtype = str_to_cvt_class[msgtype]
+            kwargs = dataset_kwargs.get(msgtype, {}) | cinfo['args']
             start = time.time()
             last_idx = -1
             processed_count = 0
@@ -259,7 +266,7 @@ def process_cvt_entry_wrapper(args_tuple):
 
                 # Collect all messages for INTERP topics
                 if is_interp:
-                    torch_data = torch_dtype.from_rosmsg(msg)
+                    torch_data = torch_dtype.from_rosmsg(msg, **kwargs)
                     torch_data.stamp = msg_time
                     if (len(interp_buf) == 0) or (msg_time - interp_buf[-1].stamp > 1e-16):
                         interp_buf.append(torch_data)
@@ -285,7 +292,7 @@ def process_cvt_entry_wrapper(args_tuple):
                         if camera_info_torch is not None:
                             torch_data = torch_dtype.from_rosmsg(msg, camera_info_torch=camera_info_torch, rectify=True)
                         else:
-                            torch_data = torch_dtype.from_rosmsg(msg)
+                            torch_data = torch_dtype.from_rosmsg(msg, **kwargs)
 
                         for local_idx, global_idx in zip(local_idxs, global_idxs):
                             if parsed_args.fill_missing_stamps and torch_data.stamp in (-1, 0):
@@ -358,6 +365,7 @@ if __name__ == '__main__':
             'msgtype': tconf['type'],
             'interp': is_interp,
             'optional': tconf.get('optional', False),
+            'args': {k: v for k, v in (tconf.get('args') or {}).items() if k != 'interpolation'},
             'parallel_workers': n_parallel,
             'dir': os.path.join(args.dst_dir, tconf['group'], tconf['name'])
         }
@@ -627,6 +635,7 @@ if __name__ == '__main__':
     for cinfo in filt_cvt_info.values():
         if hasattr(str_to_cvt_class[cinfo['msgtype']], 'save_to_file'):
             pad_remaining_rows(os.path.join(cinfo['dir'], 'data.txt'), n_frames)
+            pad_remaining_rows(os.path.join(cinfo['dir'], 'covariance.txt'), n_frames)
 
     full_dur = time.time() - full_start
     tokitti_dur = time.time() - tokitti_start

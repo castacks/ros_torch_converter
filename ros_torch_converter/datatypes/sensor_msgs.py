@@ -14,12 +14,22 @@ from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpe
 from ros_torch_converter.utils import (
     update_info_file,
     update_timestamp_file,
+    update_row_file,
     read_info_file,
     read_timestamp_file,
 )
 
 class ImuTorch(TorchCoordinatorDataType):
-    """TorchCoordinator class for IMU messages"""
+    """TorchCoordinator class for IMU messages
+
+    Attributes:
+        orientation (Tensor): quaternion [x, y, z, w] [4]
+        angular_velocity (Tensor): [x, y, z] in rad/s [3]
+        linear_acceleration (Tensor): [x, y, z] in m/s^2 [3]
+        covariance (Tensor): float64 orientation, angular velocity and linear
+            acceleration covariance as in the Imu msg, each over (x, y, z).
+            Empty unless asked for [3 x 3 x 3]
+    """
 
     from_rosmsg_type = Imu
     to_rosmsg_type = Imu
@@ -38,20 +48,42 @@ class ImuTorch(TorchCoordinatorDataType):
 
         np.savetxt(data_fp, data)
         np.savetxt(timestamp_fp, times)
-    
-    def from_interp(base_dir, target_timestamp, device, tol=0.5):
+
+        if len(imulist[0].covariance) > 0:
+            covariance = torch.stack([x.covariance.flatten() for x in imulist], dim=0).cpu().numpy()
+            np.savetxt(os.path.join(base_dir, 'interp_covariance.txt'), covariance)
+
+    def from_interp(base_dir, target_timestamp, device, tol=0.5, covariance=False):
+        """
+        Interpolate a KITTI imu topic at any time
+
+        Args:
+            base_dir (str): topic dir e.g. <run>/sensors/novatel_imu
+            target_timestamp (float): time to interpolate at
+            tol (float): how far past the first / last message is allowed, in s
+            covariance (bool): also interpolate interp_covariance.txt, linear
+                per element between the two nearest messages
+        Returns:
+            out (ImuTorch): orientation [4], angular_velocity [3],
+                linear_acceleration [3]
+        """
         data_fp = os.path.join(base_dir, 'interp_data.txt')
         timestamp_fp = os.path.join(base_dir, 'interp_timestamps.txt')
 
         data = np.loadtxt(data_fp).reshape(-1, 10)
         timestamps = np.loadtxt(timestamp_fp)
 
-        interp = MultiDimensionalInterpolator(traj=data, times=timestamps, mask=IMU_MASK, tol=tol)
+        interp = MultiDimensionalInterpolator(traj=data, times=timestamps, rot_mask=IMU_MASK, tol=tol)
         data = interp(target_timestamp)
 
         out = ImuTorch.from_numpy(data).to(device)
         out.stamp = target_timestamp
         out.frame_id = read_info_file(base_dir,  'frame_id')
+
+        if covariance:
+            cov = np.loadtxt(os.path.join(base_dir, 'interp_covariance.txt')).reshape(-1, 27)
+            cov = MultiDimensionalInterpolator(traj=cov, times=timestamps, tol=tol)(target_timestamp)
+            out.covariance = torch.tensor(cov.reshape(3, 3, 3), dtype=torch.float64, device=device)
 
         return out
 
@@ -61,10 +93,22 @@ class ImuTorch(TorchCoordinatorDataType):
         self.orientation = None  # quaternion [x, y, z, w]
         self.angular_velocity = None  # [x, y, z]
         self.linear_acceleration = None  # [x, y, z]
+        self.covariance = torch.zeros(0, 3, 3, dtype=torch.float64, device=device)
         self.stamp = 0.0
         self.frame_id = ""
 
-    def from_rosmsg(msg, device="cpu"):
+    def from_rosmsg(msg, device="cpu", covariance=False):
+        """
+        Convert an Imu message to torch
+
+        Args:
+            msg (Imu): message to convert
+            covariance (bool): keep the msg covariances. Only for topics that
+                fill them e.g. novatel orientation. gq7 holds a constant 0.01
+        Returns:
+            res (ImuTorch): orientation [4], angular_velocity [3],
+                linear_acceleration [3]
+        """
         res = ImuTorch(device)
         res.orientation = torch.tensor(
             [
@@ -94,15 +138,19 @@ class ImuTorch(TorchCoordinatorDataType):
             device=device,
             dtype=torch.float32,
         )
+        if covariance:
+            cov = np.stack([msg.orientation_covariance, msg.angular_velocity_covariance, msg.linear_acceleration_covariance])
+            res.covariance = torch.tensor(cov.reshape(3, 3, 3), dtype=torch.float64, device=device)
+
         res.stamp = stamp_to_time(msg.header.stamp)
         res.frame_id = msg.header.frame_id
         return res
     
     def from_numpy(data, device='cpu'):
         out = ImuTorch()
-        out.orientation = torch.tensor(data[:4], dtype=torch.bool, device=device)
-        out.angular_velocity = torch.tensor(data[4:7], dtype=torch.bool, device=device)
-        out.linear_acceleration = torch.tensor(data[7:10], dtype=torch.bool, device=device)
+        out.orientation = torch.tensor(data[:4], dtype=torch.float32, device=device)
+        out.angular_velocity = torch.tensor(data[4:7], dtype=torch.float32, device=device)
+        out.linear_acceleration = torch.tensor(data[7:10], dtype=torch.float32, device=device)
         return out
 
     def to_kitti(self, base_dir, idx):
@@ -112,24 +160,9 @@ class ImuTorch(TorchCoordinatorDataType):
         """
         update_timestamp_file(base_dir, idx, self.stamp)
         update_info_file(base_dir, "frame_id", self.frame_id)
-
-        save_fp = os.path.join(base_dir, "data.txt")
-        if not os.path.exists(save_fp):
-            data = float('nan') * np.ones([idx+1, 10])
-        else:
-            data = np.loadtxt(save_fp).reshape(-1, 10)
-
-        if data.shape[0] < (idx+1):
-            data_new = float('nan') * np.ones([idx+1, 10])
-            data_new[:data.shape[0]] = data
-            data = data_new
-
-        imu_data = torch.cat(
-            [self.orientation, self.angular_velocity, self.linear_acceleration]
-        )
-        data[idx] = imu_data.cpu().numpy()
-
-        np.savetxt(save_fp, data)
+        self.save_to_file(base_dir, idx, file='data.txt')
+        if len(self.covariance) > 0:
+            update_row_file(os.path.join(base_dir, 'covariance.txt'), idx, self.covariance.flatten().cpu().numpy())
 
     def to_kitti_interp(self, base_dir, idx):
         update_timestamp_file(base_dir, idx, self.stamp, file='interp_timestamps.txt')
@@ -137,27 +170,21 @@ class ImuTorch(TorchCoordinatorDataType):
         self.save_to_file(base_dir, idx, file='interp_data.txt')
 
     def save_to_file(self, base_dir, idx, file='data.txt'):
-        save_fp = os.path.join(base_dir, file)
-        if not os.path.exists(save_fp):
-            data = float('nan') * np.ones([idx+1, 10])
-        else:
-            #need to reshape for 1-row data
-            data = np.loadtxt(save_fp).reshape(-1, 10)
+        data = torch.cat([self.orientation, self.angular_velocity, self.linear_acceleration])
+        update_row_file(os.path.join(base_dir, file), idx, data.cpu().numpy())
 
-        if data.shape[0] < (idx+1):
-            data_new = float('nan') * np.ones([idx+1, 10])
-            data_new[:data.shape[0]] = data
-            data = data_new
+    def from_kitti(base_dir, idx, device="cpu", covariance=False):
+        """
+        Read one frame of a KITTI imu topic
 
-        data[idx] = torch.cat([
-            self.orientation,
-            self.angular_velocity,
-            self.linear_acceleration
-        ]).cpu().numpy()
-
-        np.savetxt(save_fp, data)
-
-    def from_kitti(base_dir, idx, device="cpu"):
+        Args:
+            base_dir (str): topic dir e.g. <run>/sensors/novatel_imu
+            idx (int): frame to read
+            covariance (bool): also read covariance.txt
+        Returns:
+            res (ImuTorch): orientation [4], angular_velocity [3],
+                linear_acceleration [3]
+        """
         fp = os.path.join(base_dir, "data.txt")
         data = np.loadtxt(fp).reshape(-1, 10)[idx]
         data = torch.tensor(data, device=device, dtype=torch.float32)
@@ -168,6 +195,11 @@ class ImuTorch(TorchCoordinatorDataType):
         res.linear_acceleration = data[7:10]
         res.stamp = read_timestamp_file(base_dir, idx)
         res.frame_id = read_info_file(base_dir, 'frame_id')
+
+        if covariance:
+            cov = np.loadtxt(os.path.join(base_dir, 'covariance.txt')).reshape(-1, 3, 3, 3)[idx]
+            res.covariance = torch.tensor(cov, dtype=torch.float64, device=device)
+
         return res
 
     def to_rosmsg(self):
@@ -184,6 +216,12 @@ class ImuTorch(TorchCoordinatorDataType):
         msg.linear_acceleration.x = float(self.linear_acceleration[0])
         msg.linear_acceleration.y = float(self.linear_acceleration[1])
         msg.linear_acceleration.z = float(self.linear_acceleration[2])
+
+        if len(self.covariance) > 0:
+            msg.orientation_covariance = self.covariance[0].flatten().cpu().numpy()
+            msg.angular_velocity_covariance = self.covariance[1].flatten().cpu().numpy()
+            msg.linear_acceleration_covariance = self.covariance[2].flatten().cpu().numpy()
+
         return msg
 
     def to(self, device):
@@ -191,6 +229,7 @@ class ImuTorch(TorchCoordinatorDataType):
         self.orientation = self.orientation.to(device)
         self.angular_velocity = self.angular_velocity.to(device)
         self.linear_acceleration = self.linear_acceleration.to(device)
+        self.covariance = self.covariance.to(device)
         return self
 
     def __eq__(self, other):
@@ -199,6 +238,8 @@ class ImuTorch(TorchCoordinatorDataType):
         if abs(self.stamp - other.stamp) > 1e-8:
             return False
         if self.frame_id != other.frame_id:
+            return False
+        if self.covariance.shape != other.covariance.shape or not torch.allclose(self.covariance, other.covariance):
             return False
         return (
             torch.allclose(self.orientation, other.orientation)

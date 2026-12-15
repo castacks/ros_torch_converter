@@ -3,7 +3,8 @@
   topic: /odometry/filtered_odom
   type: OdomRBState
   max_age: 1.
-  args: {}
+  args:
+    covariance: true
 
 - name: novatel_imu
   group: sensors
