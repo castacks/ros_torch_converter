@@ -101,13 +101,13 @@ class PedalPosTorch(TorchCoordinatorDataType):
     def save_to_file(self, base_dir, idx, file='data.txt'):
         save_fp = os.path.join(base_dir, file)
         if not os.path.exists(save_fp):
-            data = float('inf') * np.ones([idx+1, 2])
+            data = float('nan') * np.ones([idx+1, 2])
         else:
             #need to reshape for 1-row data
             data = np.loadtxt(save_fp).reshape(-1, 2)
 
         if data.shape[0] < (idx+1):
-            data_new = float('inf') * np.ones([idx+1, 2])
+            data_new = float('nan') * np.ones([idx+1, 2])
             data_new[:data.shape[0]] = data
             data = data_new
 
@@ -257,13 +257,13 @@ class ShockPosTorch(TorchCoordinatorDataType):
     def save_to_file(self, base_dir, idx, file='data.txt'):
         save_fp = os.path.join(base_dir, file)
         if not os.path.exists(save_fp):
-            data = float('inf') * np.ones([idx+1, 4])
+            data = float('nan') * np.ones([idx+1, 4])
         else:
             #need to reshape for 1-row data
             data = np.loadtxt(save_fp).reshape(-1, 4)
 
         if data.shape[0] < (idx+1):
-            data_new = float('inf') * np.ones([idx+1, 4])
+            data_new = float('nan') * np.ones([idx+1, 4])
             data_new[:data.shape[0]] = data
             data = data_new
 
@@ -413,13 +413,13 @@ class WheelRPMTorch(TorchCoordinatorDataType):
     def save_to_file(self, base_dir, idx, file='data.txt'):
         save_fp = os.path.join(base_dir, file)
         if not os.path.exists(save_fp):
-            data = float('inf') * np.ones([idx+1, 4])
+            data = float('nan') * np.ones([idx+1, 4])
         else:
             #need to reshape for 1-row data
             data = np.loadtxt(save_fp).reshape(-1, 4)
 
         if data.shape[0] < (idx+1):
-            data_new = float('inf') * np.ones([idx+1, 4])
+            data_new = float('nan') * np.ones([idx+1, 4])
             data_new[:data.shape[0]] = data
             data = data_new
 

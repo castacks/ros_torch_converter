@@ -24,6 +24,7 @@ from ros_torch_converter.converter import str_to_cvt_class
 from ros_torch_converter.tf_manager import TfManager
 from ros_torch_converter.datatypes.base import TimeSpec
 from ros_torch_converter.datatypes.intrinsics import CameraInfoTorch
+from ros_torch_converter.utils import pad_remaining_rows
 
 """
 Script to create kitti-formatted datasets from ros2 bags
@@ -409,6 +410,7 @@ if __name__ == '__main__':
         connections = [x for x in reader.connections if x.msgcount > 0 and x.topic in target_topics]
 
         queue = setup_queue(reader, list(target_topics), config['dt'])
+        topic_frames = {topic: set() for topic in target_topics}
 
         for connection, timestamp, rawdata in reader.messages(connections=connections):
             msg = reader.deserialize(rawdata, connection.msgtype)
@@ -420,9 +422,11 @@ if __name__ == '__main__':
                 if stamp_time != 0:
                     msg_time = stamp_time
                 frame_list.add(msg.header.frame_id)
+                topic_frames[topic].add(msg.header.frame_id)
 
             if hasattr(msg, "child_frame_id"):
                 frame_list.add(msg.child_frame_id)
+                topic_frames[topic].add(msg.child_frame_id)
 
             tdiffs = queue['target_times'] - msg_time
 
@@ -454,8 +458,6 @@ if __name__ == '__main__':
     if args.skip_tf:
         print('Skipping TF processing as requested...')
         tf_manager = None
-        tf_tmin = -np.inf
-        tf_tmax = np.inf
     else:
         print('\n3. Handle TF')
         tf_manager = TfManager.from_rosbag(bagpath, device='cuda')
@@ -463,23 +465,33 @@ if __name__ == '__main__':
         if has_calib_file:
             tf_manager.update_from_calib_config(calib_config)
 
-        tf_tmin, tf_tmax = tf_manager.get_valid_times_from_list(frame_list)
+    # only required topics decide which frames are kept. an optional topic is
+    # written where it has a message and its timestamp is nan everywhere else
+    optional_topics = {ci['topic'] for ci in filt_cvt_info.values()} - {ci['topic'] for ci in filt_cvt_info.values() if not ci['optional']}
+    required_frames = sorted(set().union(*[topic_frames[t] for t in target_topics if t not in optional_topics]))
 
-    ##  do some proc to get consecutive segments
+    topic_valid_masks = {}
+    for topic in target_topics:
+        times = queue['topic_times'][topic]
+        mask = queue['topic_error'][topic] < config['interp_tol']
+        if tf_manager is not None:
+            frames = required_frames if topic not in optional_topics else required_frames + sorted(topic_frames[topic] - set(required_frames))
+            tf_tmin, tf_tmax = tf_manager.get_valid_times_from_list(frames)
+            mask = mask & (times > tf_tmin) & (times < tf_tmax)
+        topic_valid_masks[topic] = mask
+
     all_valid_mask = np.ones(len(queue['target_times']), dtype=bool)
+    for topic in target_topics:
+        if topic not in optional_topics:
+            all_valid_mask = all_valid_mask & topic_valid_masks[topic]
 
-    for topic, err in queue['topic_error'].items():
-        all_valid_mask = all_valid_mask & (err < config['interp_tol'])
-
-    for topic, times in queue['topic_times'].items():
-        all_valid_mask = all_valid_mask & (times > tf_tmin) & (times < tf_tmax)
-
-    assert all_valid_mask.any(), "topics not sync'ed!"
+    assert all_valid_mask.any(), "required topics not sync'ed!"
 
     queue['target_times'] = queue['target_times'][all_valid_mask]
 
     for topic in queue['topic_times'].keys():
-        queue['topic_times'][topic] = queue['topic_times'][topic][all_valid_mask]
+        valid = topic_valid_masks[topic][all_valid_mask]
+        queue['topic_times'][topic] = np.where(valid, queue['topic_times'][topic][all_valid_mask], np.nan)
         queue['topic_error'][topic] = queue['topic_error'][topic][all_valid_mask]
 
     n_frames = int(all_valid_mask.sum())
@@ -507,20 +519,11 @@ if __name__ == '__main__':
 
     x = np.arange(len(queue['target_times']))
 
-    if tf_manager is not None:
-        if tf_tmin > 0.:
-            idx = queue['target_times'][queue['target_times'] > tf_tmin].argmin()
-            plt.axvline(idx, color='r', label='Tf tmin (idx {})'.format(idx))
-
-        if tf_tmax < 1e16:
-            idx = queue['target_times'][queue['target_times'] < tf_tmax].argmax()
-            plt.axvline(idx, color='r', label='Tf tmax (idx {})'.format(idx))
-
     for topic in target_topics:
         times = queue['topic_times'][topic]
         error = queue['topic_error'][topic]
-        mask = error < config['interp_tol']
-        plt.plot(x[mask], queue['topic_times'][topic][mask], marker='.', label="{} ({} bad)".format(topic, len(mask) - mask.sum()))
+        mask = np.isfinite(times)
+        plt.plot(x[mask], times[mask], marker='.', label="{} ({} missing)".format(topic, len(mask) - mask.sum()))
 
     plt.title('time sync graph')
     plt.legend()
@@ -620,6 +623,11 @@ if __name__ == '__main__':
         if interp_count > 0:
             interp_counts[topic] = interp_count
 
+    # a row-based topic only grows to its last written frame
+    for cinfo in filt_cvt_info.values():
+        if hasattr(str_to_cvt_class[cinfo['msgtype']], 'save_to_file'):
+            pad_remaining_rows(os.path.join(cinfo['dir'], 'data.txt'), n_frames)
+
     full_dur = time.time() - full_start
     tokitti_dur = time.time() - tokitti_start
     rate = n_frames / tokitti_dur if tokitti_dur > 0 else 0
@@ -657,8 +665,9 @@ if __name__ == '__main__':
             continue
 
         idxs = checks.get(topic, np.array([]))
-        if len(idxs) > 0:
-            valid = all(np.unique(idxs) == np.arange(all_valid_mask.sum()))
+        expected = np.flatnonzero(np.isfinite(queue['topic_times'][topic]))
+        if len(idxs) > 0 or (topic in optional_topics and len(expected) == 0):
+            valid = np.array_equal(np.unique(idxs), expected)
             status = apply_color(good_clr if valid else bad_clr, good_str if valid else bad_str)
             frames_str = f'{len(np.unique(idxs))}/{all_valid_mask.sum()}'
         else:

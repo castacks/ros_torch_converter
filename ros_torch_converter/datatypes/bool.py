@@ -58,13 +58,13 @@ class BoolTorch(TorchCoordinatorDataType):
     def save_to_file(self, base_dir, idx, file='data.txt'):
         save_fp = os.path.join(base_dir, file)
         if not os.path.exists(save_fp):
-            data = bool('inf') * np.ones([idx+1])
+            data = float('nan') * np.ones([idx+1])
         else:
             #need to reshape for 1-row data
             data = np.loadtxt(save_fp).reshape(-1)
 
         if data.shape[0] < (idx+1):
-            data_new = bool('inf') * np.ones([idx+1], dtype=bool)
+            data_new = float('nan') * np.ones([idx+1])
             data_new[:data.shape[0]] = data
             data = data_new
 

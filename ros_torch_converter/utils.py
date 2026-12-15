@@ -76,3 +76,43 @@ def read_timestamp_file(base_dir, idx, allow_missing=True, file='timestamps.txt'
         timestamps = np.loadtxt(timestamp_fp).reshape(-1)
 
         return timestamps[idx]
+
+
+def pad_remaining_rows(fp: str, n_rows: int):
+    """
+    Pad a per-frame text file with nan rows up to the dataset frame count
+
+    Args:
+        fp (str): file with one row per frame e.g. <topic dir>/data.txt
+        n_rows (int): rows the file should have
+    """
+    if not os.path.exists(fp):
+        return
+    data = np.loadtxt(fp)
+    data = data.reshape(-1) if data.ndim < 2 else data
+    if data.shape[0] < n_rows:
+        pad = np.full((n_rows - data.shape[0],) + data.shape[1:], np.nan)
+        np.savetxt(fp, np.concatenate([data, pad], axis=0))
+
+
+def valid_frames(run_dir: str, topics: list) -> np.ndarray:
+    """
+    Get which frames of a KITTI run have every given topic
+
+    A frame without a message for a topic has nan in that topic's
+    timestamps.txt. A topic the run does not have is valid nowhere.
+
+    Args:
+        run_dir (str): KITTI run dir
+        topics (List[str]): topics as group/name e.g. 'sensors/thermal_left'
+    Returns:
+        valid (bool): [n_frames]
+    """
+    n_frames = np.loadtxt(os.path.join(run_dir, 'target_timestamps.txt')).reshape(-1).shape[0]
+    valid = np.ones(n_frames, dtype=bool)
+    for topic in topics:
+        timestamp_fp = os.path.join(run_dir, topic, 'timestamps.txt')
+        if not os.path.exists(timestamp_fp):
+            return np.zeros(n_frames, dtype=bool)
+        valid = valid & np.isfinite(np.loadtxt(timestamp_fp).reshape(-1))
+    return valid
