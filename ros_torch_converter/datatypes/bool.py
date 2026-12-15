@@ -71,12 +71,26 @@ class BoolTorch(TorchCoordinatorDataType):
         # cannot populate 1D data with array. Must be scalar
         data[idx] = self.data.cpu().numpy().item()
 
-        np.savetxt(save_fp, data, fmt='%d')
+        # %g writes 1 / 0 like %d and can also write the nan of a hole
+        np.savetxt(save_fp, data, fmt='%g')
 
     def from_kitti(base_dir, idx, device='cpu'):
+        """
+        Read one frame of a KITTI bool topic
+
+        A frame with no message is a nan row, which has no bool value. Mask
+        such frames with ros_torch_converter.utils.valid_frames.
+
+        Args:
+            base_dir (str): topic dir e.g. <run>/autonomy/intervention
+            idx (int): frame to read
+        Returns:
+            out (BoolTorch): data []
+        """
         fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(fp).reshape(-1)[idx]
+        assert not np.isnan(data), f"{base_dir} has no message at frame {idx}, mask holes with valid_frames"
 
         out = BoolTorch(device=device)
         out.data = torch.tensor(data, device=device).bool()
