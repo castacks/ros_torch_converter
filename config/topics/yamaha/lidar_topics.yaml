@@ -4,7 +4,8 @@
   type: PointCloud
   max_age: 1.
   parallel_workers: 1
-  args: {}
+  args:
+    fields: ['x', 'y', 'z', 'time']
 
 - name: velodyne_2
   group: sensors
@@ -12,4 +13,5 @@
   type: PointCloud
   max_age: 1.
   parallel_workers: 1
-  args: {}
+  args:
+    fields: ['x', 'y', 'z', 'time']

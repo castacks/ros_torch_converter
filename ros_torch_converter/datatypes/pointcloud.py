@@ -15,9 +15,30 @@ from tartandriver_utils.ros_utils import stamp_to_time, time_to_stamp
 from physics_atv_visual_mapping.feature_key_list import FeatureKeyList
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file, read_pointcloud2_fields
+
+XYZ_KEYS = FeatureKeyList(label=['x', 'y', 'z'], metainfo=['raw'] * 3)
+RGB_KEYS = FeatureKeyList(label=['r', 'g', 'b'], metainfo=['raw'] * 3)
+
+# backwards compatability. columns of clouds saved without feature_keys in info.yaml, by column count
+UNNAMED_COLUMNS = {
+    3: XYZ_KEYS,
+    4: XYZ_KEYS + FeatureKeyList(label=['time'], metainfo=['ros']),
+    6: XYZ_KEYS + RGB_KEYS,
+}
 
 class PointCloudTorch(TorchCoordinatorDataType):
+    """
+    Pointcloud as xyz, with optional per-point features (fields)
+
+    Attributes:
+        pts (Tensor): xyz [N x 3]
+        features (Tensor): anything else each point carries e.g. the time,
+            intensity, ring fields of a velodyne msg, or r, g, b in 0-1.
+            Empty if the cloud has none [N x F]
+        feature_keys (FeatureKeyList): name and source of each column of
+            features e.g. label ['time'], metainfo ['ros']
+    """
     to_rosmsg_type = PointCloud2
     from_rosmsg_type = PointCloud2
     time_spec = TimeSpec.SYNC
@@ -25,30 +46,42 @@ class PointCloudTorch(TorchCoordinatorDataType):
     def __init__(self, device):
         super().__init__()
         self.pts = torch.zeros(0, 3, device=device)
-        self.colors = torch.zeros(0, 3, device=device)
-        self.feature_keys = FeatureKeyList(
-            label=['x', 'y', 'z'],
-            metainfo=['raw'] * 3
-        )
+        self.features = torch.zeros(0, 0, device=device)
+        self.feature_keys = FeatureKeyList(label=[], metainfo=[])
         self.device = device
 
     def clone(self):
         out = PointCloudTorch(device=self.device)
         out.pts = self.pts.clone()
-        out.colors = self.colors.clone()
+        out.features = self.features.clone()
+        out.feature_keys = self.feature_keys
         out.stamp = self.stamp
         out.frame_id = self.frame_id
         return out
 
     def apply_mask(self, mask):
-        mask_pts = self.pts[mask]
-        mask_colors = self.colors[mask]
+        if len(self.feature_keys) == 0:
+            return PointCloudTorch.from_torch(pts=self.pts[mask])
+
         return PointCloudTorch.from_torch(
-            pts=mask_pts,
-            colors=mask_colors
+            pts=self.pts[mask],
+            features=self.features[mask],
+            feature_keys=self.feature_keys
         )
     
-    def from_rosmsg(msg, device='cpu'):
+    def from_rosmsg(msg, device='cpu', fields=['x', 'y', 'z']):
+        """
+        Convert a PointCloud2 message to a pointcloud
+
+        Args:
+            msg (PointCloud2): message to convert
+            fields (List[str]): msg fields to keep. x, y, z then any others,
+                which become the features e.g. ['x', 'y', 'z', 'time'],
+                ['x', 'y', 'z', 'intensity', 'ring', 'time']
+        Returns:
+            res (PointCloudTorch): pts [N x 3], features [N x len(fields) - 3]
+        """
+        assert list(fields[:3]) == XYZ_KEYS.label, f"Expected fields to start with x, y, z but got {fields}"
         #HACK to get ros2_numpy to cooperate with rosbags dtypes.
         #TODO write a script to do this for all types
         if type(msg) != PointCloud2:
@@ -64,28 +97,37 @@ class PointCloudTorch(TorchCoordinatorDataType):
         xyz = np.array(xyz, copy=True)
         res.pts = torch.tensor(xyz).float().to(res.device)
 
+        if len(fields) > 3:
+            res.features = torch.tensor(read_pointcloud2_fields(msg, fields[3:]), device=res.device)
+            res.feature_keys = FeatureKeyList(label=list(fields[3:]), metainfo=['ros'] * len(fields[3:]))
+
         res.stamp = stamp_to_time(msg.header.stamp)
         res.frame_id = msg.header.frame_id
         return res
 
-    def from_numpy(pts, colors=None, device='cpu'):
+    def from_numpy(pts, features=None, feature_keys=None, device='cpu'):
         res = PointCloudTorch(device=device)
         res.pts = torch.tensor(pts, dtype=torch.float32, device=device)
-        if colors is not None:
-            res.colors = torch.tensor(colors, dtype=torch.float32, device=device)
+        if features is not None:
+            res.features = torch.tensor(features, dtype=torch.float32, device=device)
+            res.feature_keys = feature_keys
 
         return res
 
-    def from_torch(pts, colors=None):
+    def from_torch(pts, features=None, feature_keys=None):
         res = PointCloudTorch(device=pts.device)
         res.pts = pts.float()
-        if colors is not None:
-            res.colors = colors.float()
+        if features is not None:
+            assert features.shape == (len(pts), len(feature_keys)), \
+                f"Expected features of shape [{len(pts)}, {len(feature_keys)}] but got {features.shape}"
+            res.features = features.float()
+            res.feature_keys = feature_keys
         return res
 
     def to_rosmsg(self):
         points = self.pts.cpu().numpy().astype(np.float32)
-        colors = self.colors.cpu().numpy()
+        features = self.features.cpu().numpy().astype(np.float32)
+        is_rgb = all([k in self.feature_keys.label for k in RGB_KEYS.label])
 
         msg = PointCloud2()
         msg.height = 1
@@ -96,7 +138,9 @@ class PointCloudTorch(TorchCoordinatorDataType):
 
         data = points
 
-        if self.colors.shape[0] > 0:
+        # r, g, b go out as the one packed rgb field rviz reads
+        if is_rgb:
+            colors = features[:, [self.feature_keys.index(k) for k in RGB_KEYS.label]]
             msg.point_step += 4
             msg.fields.append(PointField(name='rgb', offset=12, datatype=PointField.FLOAT32, count=msg.width))
 
@@ -107,6 +151,13 @@ class PointCloudTorch(TorchCoordinatorDataType):
             rgb.dtype = np.float32
 
             data = np.concatenate([data, rgb.reshape(-1, 1)], axis=-1)
+
+        for i, key in enumerate(self.feature_keys.label):
+            if is_rgb and key in RGB_KEYS.label:
+                continue
+            msg.fields.append(PointField(name=key, offset=msg.point_step, datatype=PointField.FLOAT32, count=1))
+            msg.point_step += 4
+            data = np.concatenate([data, features[:, [i]]], axis=-1)
 
         data = data.flatten()
 
@@ -128,27 +179,49 @@ class PointCloudTorch(TorchCoordinatorDataType):
         return msg
 
     def to_kitti(self, base_dir, idx):
+        """
+        Save one frame as <idx>.npy, columns x, y, z then the features
+
+        The topic's info.yaml names the columns under feature_keys. They are
+        the same for every frame of a topic.
+        """
         update_timestamp_file(base_dir, idx, self.stamp)
         update_info_file(base_dir, 'frame_id', self.frame_id)
 
         save_fp = os.path.join(base_dir, "{:08d}.npy".format(idx))
 
-        if len(self.pts) == len(self.colors):
-            pts = torch.cat([self.pts, self.colors], dim=-1).cpu().numpy()
-        else:
-            pts = self.pts.cpu().numpy()
+        pts = self.pts
+        if len(self.feature_keys) > 0:
+            pts = torch.cat([pts, self.features], dim=-1)
 
-        np.save(save_fp, pts)
+        update_info_file(base_dir, 'feature_keys', (XYZ_KEYS + self.feature_keys).dump())
+        np.save(save_fp, pts.cpu().numpy())
 
     def from_kitti(base_dir, idx, device='cpu'):
+        """
+        Read one frame of a KITTI pointcloud topic
+
+        Columns are named by feature_keys in the topic's info.yaml. A topic
+        saved without them is read by its column count, see UNNAMED_COLUMNS.
+
+        Args:
+            base_dir (str): topic dir e.g. <run>/sensors/velodyne_1
+            idx (int): frame to read
+        Returns:
+            pc (PointCloudTorch): pts [N x 3], features [N x F]
+        """
         fp = os.path.join(base_dir, "{:08d}.npy".format(idx))
 
-        pts = np.load(fp)
+        pts = torch.tensor(np.load(fp), device=device).float()
         pc = PointCloudTorch(device=device)
-        pc.pts = torch.tensor(pts[:, :3], device=device).float()
+        pc.pts = pts[:, :3]
 
-        if pts.shape[-1] == 6:
-            pc.colors = torch.tensor(pts[:, 3:6], device=device).float()
+        saved_keys = read_info_file(base_dir, 'feature_keys', default_value=None)
+        column_keys = FeatureKeyList.load(saved_keys) if saved_keys else UNNAMED_COLUMNS[pts.shape[-1]]
+
+        if len(column_keys) > 3:
+            pc.features = pts[:, 3:]
+            pc.feature_keys = column_keys[3:]
 
         pc.stamp = read_timestamp_file(base_dir, idx)
         pc.frame_id = read_info_file(base_dir,  'frame_id')
@@ -157,9 +230,13 @@ class PointCloudTorch(TorchCoordinatorDataType):
 
     def rand_init(device='cpu'):
         pts = torch.rand(10000, 3, device=device)
-        colors = torch.rand(10000, 3, device=device)
+        feats = torch.rand(10000, 5, device=device)
+        fks = FeatureKeyList(
+            label = [f"feat_{i}" for i in range(5)],
+            metainfo = ["rand"] * 5
+        )
 
-        pct = PointCloudTorch.from_torch(pts, colors)
+        pct = PointCloudTorch.from_torch(pts, features=feats, feature_keys=fks)
         pct.frame_id = 'random'
         pct.stamp = np.random.rand()
 
@@ -175,7 +252,10 @@ class PointCloudTorch(TorchCoordinatorDataType):
         if not torch.allclose(self.pts, other.pts):
             return False
 
-        if not torch.allclose(self.colors, other.colors):
+        if self.feature_keys != other.feature_keys:
+            return False
+
+        if len(self.feature_keys) > 0 and not torch.allclose(self.features, other.features):
             return False
 
         return True
@@ -183,11 +263,11 @@ class PointCloudTorch(TorchCoordinatorDataType):
     def to(self, device):
         self.device = device
         self.pts = self.pts.to(device)
-        self.colors = self.colors.to(device)
+        self.features = self.features.to(device)
         return self
         
     def __repr__(self):
-        return "PointCloudTorch of shape {} (color: {}, time = {:.2f}, frame_id = {}, device = {})".format(self.pts.shape, self.colors.shape, self.stamp, self.frame_id, self.device)
+        return "PointCloudTorch of shape {} (feats: {}, time = {:.2f}, frame_id = {}, device = {})".format(self.pts.shape, self.feature_keys.label, self.stamp, self.frame_id, self.device)
 
 class FeaturePointCloudTorch(TorchCoordinatorDataType):
     """
@@ -209,7 +289,7 @@ class FeaturePointCloudTorch(TorchCoordinatorDataType):
         self.device = device
 
     def clone(self):
-        out = FeaturePointCloudTorch(device=self.device)
+        out = FeaturePointCloudTorch(feature_keys=self.feature_keys, device=self.device)
         out.pts = self.pts.clone()
         out.features = self.features.clone()
         out.feat_mask = self.feat_mask.clone()
@@ -219,6 +299,9 @@ class FeaturePointCloudTorch(TorchCoordinatorDataType):
 
     def apply_mask(self, mask):
         """
+        Same as PointCloudTorch.apply_mask, but feat_mask is masked too and
+        the feature rows of dropped points go with them
+
         Args:
             mask: [N] bool tensor where N=num pts 
         Returns: 
@@ -262,12 +345,12 @@ class FeaturePointCloudTorch(TorchCoordinatorDataType):
     def from_numpy(pts, features, mask, feature_keys, device):
         assert len(mask) == len(pts), "expected len(mask) == len(pts)"
         assert mask.sum() == len(features), "expected mask.sum() == len(features)"
-        assert feature.shape[-1] == len(feature_keys), "expected feature.shape[-1] == len(feature_keys)"
+        assert features.shape[-1] == len(feature_keys), "expected features.shape[-1] == len(feature_keys)"
 
         res = FeaturePointCloudTorch(feature_keys=feature_keys, device=device)
-        res.pts = torch.from_numpy(pts, dtype=torch.float32, device=device)
-        res.features = torch.from_numpy(features, dtype=torch.float32, device=device)
-        res.feat_mask = torch.from_numpy(mask, dtype=torch.bool, device=device)
+        res.pts = torch.tensor(pts, dtype=torch.float32, device=device)
+        res.features = torch.tensor(features, dtype=torch.float32, device=device)
+        res.feat_mask = torch.tensor(mask, dtype=torch.bool, device=device)
         return res
     
     def to_rosmsg(self):

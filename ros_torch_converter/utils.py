@@ -7,6 +7,18 @@ import warnings
 
 from tartandriver_utils.os_utils import load_yaml, save_yaml
 
+# numpy type of each sensor_msgs/PointField datatype
+POINTFIELD_DTYPES = {
+    1: np.int8,
+    2: np.uint8,
+    3: np.int16,
+    4: np.uint16,
+    5: np.int32,
+    6: np.uint32,
+    7: np.float32,
+    8: np.float64,
+}
+
 def get_torch_dtype(dtype) -> torch.dtype:
     """
     Get a torch dtype from its name, so a topic config can ask for one
@@ -88,6 +100,30 @@ def read_timestamp_file(base_dir, idx, allow_missing=True, file='timestamps.txt'
         timestamps = np.loadtxt(timestamp_fp).reshape(-1)
 
         return timestamps[idx]
+
+def read_pointcloud2_fields(msg, names: list) -> np.ndarray:
+    """
+    Get named per-point fields of a PointCloud2 message as float32 columns
+
+    Args:
+        msg (PointCloud2): message to read
+        names (List[str]): fields to get e.g. ['intensity', 'ring', 'time']
+    Returns:
+        columns (float32): one column per name, in the order asked [N x K]
+    """
+    fields = {f.name: f for f in msg.fields}
+    missing = [n for n in names if n not in fields]
+    assert not missing, f"PointCloud2 has no fields {missing}, it has {list(fields)}"
+    assert not msg.is_bigendian, "big endian PointCloud2 is not supported"
+
+    dtype = np.dtype({
+        'names': names,
+        'formats': [POINTFIELD_DTYPES[fields[n].datatype] for n in names],
+        'offsets': [fields[n].offset for n in names],
+        'itemsize': msg.point_step,
+    })
+    points = np.frombuffer(msg.data, dtype=dtype)
+    return np.stack([points[n].astype(np.float32) for n in names], axis=-1)
 
 
 def update_row_file(fp: str, idx: int, row: np.ndarray):
