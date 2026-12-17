@@ -5,7 +5,7 @@
   max_age: 1.
   parallel_workers: 1
   args:
-    fields: ['x', 'y', 'z', 'time']
+    fields: ['x', 'y', 'z', 'intensity', 'time', 'ring']
 
 - name: velodyne_2
   group: sensors
@@ -14,4 +14,4 @@
   max_age: 1.
   parallel_workers: 1
   args:
-    fields: ['x', 'y', 'z', 'time']
+    fields: ['x', 'y', 'z', 'intensity', 'time', 'ring']
