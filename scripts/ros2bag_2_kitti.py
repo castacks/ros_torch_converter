@@ -1,10 +1,11 @@
 import os
+import json
 import yaml
 import argparse
 import copy
 import time
 from datetime import timedelta
-from multiprocessing import Pool, cpu_count, Manager, set_start_method
+from multiprocessing import Pool, cpu_count, Manager, set_start_method, TimeoutError
 from threading import Thread
 import sys
 
@@ -213,6 +214,17 @@ def display_progress_monitor(progress_queue, topic_list, shard_counts, bag, use_
 
     print_dashboard()
 
+def limit_worker_threads():
+    """
+    Keep a pool worker on one torch thread
+
+    Every worker otherwise starts a thread per core, and workers x threads
+    fighting over the cores is slower than one thread each.
+    """
+    import torch
+    torch.set_num_threads(1)
+
+
 def process_cvt_entry_wrapper(args_tuple):
     """
     Wrapper for multiprocessing. Processes a single cvt_info entry.
@@ -238,7 +250,7 @@ def process_cvt_entry_wrapper(args_tuple):
 
             if not matching_connections:
                 progress_queue.put((ckey, shard_id, 'error', 0, 0, 0.0))
-                return ckey, shard_id, checks, 0
+                return ckey, shard_id, checks, 0, 0.
 
             torch_dtype = str_to_cvt_class[msgtype]
             kwargs = cinfo['args']
@@ -306,13 +318,13 @@ def process_cvt_entry_wrapper(args_tuple):
         rate = n_frames / dur if dur > 0 else 0
         progress_queue.put((ckey, shard_id, 'completed', n_frames, n_frames, rate))
 
-        return ckey, shard_id, checks, len(interp_buf)
+        return ckey, shard_id, checks, len(interp_buf), dur
 
     except Exception:
         import traceback
         traceback.print_exc()
         progress_queue.put((ckey, shard_id, 'error', 0, n_frames, 0.0))
-        return ckey, shard_id, [], 0
+        return ckey, shard_id, [], 0, 0.
 
 if __name__ == '__main__':
     # Use 'spawn' instead of 'fork' to avoid issues with PyTorch/OpenCV in forked processes
@@ -334,6 +346,7 @@ if __name__ == '__main__':
     parser.add_argument('--skip_tf', action='store_true', help='set this flag to skip TF processing (useful if TF tree is broken)')
     parser.add_argument('--rectify', action='store_true', help='set this flag to rectify compressed images using camera_info (requires camera_info topics in bag)')
     parser.add_argument('--num_workers', type=str, default=None, help='number of parallel workers (default: min of entries and CPU cores, or "max" to use all CPU cores)')
+    parser.add_argument('--timeout', type=float, default=7200, help='seconds, give up if the conversion takes longer than this')
     parser.add_argument('--color', action='store_true', help='use colored output for different topics')
     args = parser.parse_args()
 
@@ -603,12 +616,12 @@ if __name__ == '__main__':
     monitor_thread.daemon = True
     monitor_thread.start()
 
-    with Pool(processes=num_workers) as pool:
+    with Pool(processes=num_workers, initializer=limit_worker_threads) as pool:
         try:
             async_result = pool.map_async(process_cvt_entry_wrapper, process_args)
-            results = async_result.get(timeout=7200)  # 2 hour timeout
+            results = async_result.get(timeout=args.timeout)
         except TimeoutError:
-            print("\nERROR: Processing timed out after 2 hours")
+            print(f"\nERROR: Processing timed out after {args.timeout:.0f} s, see --timeout")
             pool.terminate()
             pool.join()
             raise
@@ -618,8 +631,13 @@ if __name__ == '__main__':
     # Collect results, merging checks by topic across shards
     checks = {}
     interp_counts = {}
-    for ckey, shard_id, topic_checks, interp_count in results:
+    timing = {}
+    for ckey, shard_id, topic_checks, interp_count, task_dur in results:
         topic = filt_cvt_info[ckey]['topic']
+        # shards run side by side, so a topic took as long as its slowest one
+        topic_timing = timing.setdefault(topic, {'seconds': 0., 'workers': 0})
+        topic_timing['seconds'] = round(max(topic_timing['seconds'], task_dur), 1)
+        topic_timing['workers'] += 1
         if topic not in checks:
             checks[topic] = []
         checks[topic].extend(topic_checks)
@@ -641,6 +659,8 @@ if __name__ == '__main__':
     print(f'Total processing time: {timedelta(seconds=int(full_dur))}')
     print(f'to_kitti time: {timedelta(seconds=int(tokitti_dur))}')
     print(f'to_kitti rate: {rate:.1f} frames/sec')
+    with open(os.path.join(args.dst_dir, 'conversion_timing.json'), 'w') as f:
+        json.dump({'pool_workers': num_workers, 'seconds': round(tokitti_dur, 1), 'topics': timing}, f, indent=2)
 
     ## check that all idxs got filled
     checks = {k: np.sort(np.concatenate(v)) if len(v) > 0 else np.array([]) for k, v in checks.items()}
