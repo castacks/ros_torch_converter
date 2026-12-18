@@ -5,7 +5,7 @@ import numpy as np
 from tartandriver_utils.geometry_utils import MultiDimensionalInterpolator
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from racepak_interfaces.msg import RpControls, RpShockSensors, RpWheelEncoders
 
@@ -116,6 +116,7 @@ class PedalPosTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         save_fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(save_fp).reshape(-1, 2)[idx]
@@ -123,7 +124,7 @@ class PedalPosTorch(TorchCoordinatorDataType):
         out = PedalPosTorch(device=device)
         out.data = torch.tensor(data, device=device).float()
 
-        out.stamp = read_timestamp_file(base_dir, idx)
+        out.stamp = stamp
         out.frame_id = read_info_file(base_dir, 'frame_id')
 
         return out
@@ -133,7 +134,7 @@ class PedalPosTorch(TorchCoordinatorDataType):
 
         data = np.loadtxt(save_fp).reshape(-1, 2)[idxs]
         data = torch.tensor(data, device=device).float()
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_id = read_info_file(base_dir, 'frame_id')
 
         out = [PedalPosTorch.from_kitti(x) for x in data]
@@ -272,6 +273,7 @@ class ShockPosTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         save_fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(save_fp).reshape(-1, 4)[idx]
@@ -279,7 +281,7 @@ class ShockPosTorch(TorchCoordinatorDataType):
         out = ShockPosTorch(device=device)
         out.data = torch.tensor(data, device=device).float()
 
-        out.stamp = read_timestamp_file(base_dir, idx)
+        out.stamp = stamp
         out.frame_id = read_info_file(base_dir, 'frame_id')
 
         return out
@@ -289,7 +291,7 @@ class ShockPosTorch(TorchCoordinatorDataType):
 
         data = np.loadtxt(save_fp).reshape(-1, 4)[idxs]
         data = torch.tensor(data, device=device).float()
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_id = read_info_file(base_dir, 'frame_id')
 
         out = [ShockPosTorch.from_kitti(x) for x in data]
@@ -428,6 +430,7 @@ class WheelRPMTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         save_fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(save_fp).reshape(-1, 4)[idx]
@@ -435,7 +438,7 @@ class WheelRPMTorch(TorchCoordinatorDataType):
         out = WheelRPMTorch(device=device)
         out.data = torch.tensor(data, device=device).float()
 
-        out.stamp = read_timestamp_file(base_dir, idx)
+        out.stamp = stamp
         out.frame_id = read_info_file(base_dir, 'frame_id')
 
         return out
@@ -445,7 +448,7 @@ class WheelRPMTorch(TorchCoordinatorDataType):
 
         data = np.loadtxt(save_fp).reshape(-1, 4)[idxs]
         data = torch.tensor(data, device=device).float()
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_id = read_info_file(base_dir, 'frame_id')
 
         out = [WheelRPMTorch.from_kitti(x) for x in data]

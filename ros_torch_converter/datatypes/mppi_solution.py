@@ -3,7 +3,7 @@ import torch
 import numpy as np
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from std_msgs.msg import Float32MultiArray, MultiArrayDimension
 from control_interfaces.msg import MPPISolution
@@ -275,6 +275,7 @@ class MPPISolutionTorch(TorchCoordinatorDataType):
         np.savez(save_fp, **data)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}_data.npz".format(idx))
         data = dict(np.load(fp))
 
@@ -293,7 +294,7 @@ class MPPISolutionTorch(TorchCoordinatorDataType):
 
         soln = MPPISolutionTorch.from_torch(**data)
 
-        soln.stamp = read_timestamp_file(base_dir, idx)
+        soln.stamp = stamp
         soln.frame_id = read_info_file(base_dir,  'frame_id')
 
         return soln

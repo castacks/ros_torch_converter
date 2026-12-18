@@ -5,7 +5,7 @@ import numpy as np
 from tartandriver_utils.geometry_utils import MultiDimensionalInterpolator
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from std_msgs.msg import Float32
 
@@ -100,6 +100,7 @@ class Float32Torch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(fp).reshape(-1)[idx]
@@ -107,7 +108,7 @@ class Float32Torch(TorchCoordinatorDataType):
         out = Float32Torch(device=device)
         out.data = torch.tensor(data, device=device).float()
 
-        out.stamp = read_timestamp_file(base_dir, idx)
+        out.stamp = stamp
         out.frame_id = read_info_file(base_dir,  'frame_id')
 
         return out
@@ -117,7 +118,7 @@ class Float32Torch(TorchCoordinatorDataType):
 
         data = np.loadtxt(fp).reshape(-1)[idxs]
         data = torch.tensor(data, device=device).float()
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_ids = read_info_file(base_dir,'frame_id')
 
         out = [Float32Torch.from_torch(x) for x in data]

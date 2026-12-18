@@ -16,7 +16,7 @@ from ros_torch_converter.utils import (
     update_timestamp_file,
     update_row_file,
     read_info_file,
-    read_timestamp_file,
+    read_frame_stamp,
     get_torch_dtype,
 )
 
@@ -186,6 +186,7 @@ class ImuTorch(TorchCoordinatorDataType):
             res (ImuTorch): orientation [4], angular_velocity [3],
                 linear_acceleration [3]
         """
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "data.txt")
         data = np.loadtxt(fp).reshape(-1, 10)[idx]
         data = torch.tensor(data, device=device, dtype=torch.float32)
@@ -194,7 +195,7 @@ class ImuTorch(TorchCoordinatorDataType):
         res.orientation = data[:4]
         res.angular_velocity = data[4:7]
         res.linear_acceleration = data[7:10]
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir, 'frame_id')
 
         if covariance:
@@ -293,6 +294,7 @@ class NavSatFixTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data)
 
     def from_kitti(base_dir, idx, device="cpu"):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = np.loadtxt(fp)
 
@@ -300,7 +302,7 @@ class NavSatFixTorch(TorchCoordinatorDataType):
         res.latitude = data[0]
         res.longitude = data[1]
         res.altitude = data[2]
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir, 'frame_id')
         return res
 
@@ -400,13 +402,14 @@ class PoseWithCovarianceTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data.cpu().numpy())
 
     def from_kitti(base_dir, idx, device="cpu"):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = torch.tensor(np.loadtxt(fp), device=device, dtype=torch.float64)
 
         res = PoseWithCovarianceTorch(device=device)
         res.position = data[:3]
         res.orientation = data[3:7]
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir, 'frame_id')
         return res
 
@@ -490,13 +493,14 @@ class TwistTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, data.cpu().numpy())
 
     def from_kitti(base_dir, idx, device="cpu"):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = torch.tensor(np.loadtxt(fp), device=device, dtype=torch.float32)
 
         res = TwistTorch(device=device)
         res.linear = data[:3]
         res.angular = data[3:6]
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir, 'frame_id')
         return res
 
@@ -537,8 +541,10 @@ class TwistTorch(TorchCoordinatorDataType):
         res.frame_id = "random"
         return res
 
-class FFCStatusTorch:
+class FFCStatusTorch(TorchCoordinatorDataType):
     from_rosmsg_type = Bool
+    to_rosmsg_type = Bool
+    time_spec = TimeSpec.SYNC
 
     def __init__(self, status, stamp, frame_id, device='cpu'):
         self.status = status
@@ -561,6 +567,7 @@ class FFCStatusTorch:
 
     @classmethod
     def from_kitti(cls, base_dir, idx, device="cpu"):
+        stamp = read_frame_stamp(base_dir, idx)
         data_file = os.path.join(base_dir, "data.txt")
         if os.path.exists(data_file):
             data = np.loadtxt(data_file)
@@ -571,7 +578,6 @@ class FFCStatusTorch:
             status = -1
         
         
-        stamp = read_timestamp_file(base_dir, idx)
         frame_id = read_info_file(base_dir, 'frame_id')
 
         return cls(status, stamp, frame_id)
@@ -579,23 +585,10 @@ class FFCStatusTorch:
     def to_kitti(self, base_dir, idx):
         update_timestamp_file(base_dir, idx, self.stamp)
         update_info_file(base_dir, 'frame_id', self.frame_id)
-        
-        data_file = os.path.join(base_dir, "data.txt")
-        
-        if os.path.exists(data_file):
-            data = np.loadtxt(data_file)
-            if data.ndim == 0:
-                data = np.array([data])
-            data = data.tolist()
-        else:
-            data = []
-        
-        while len(data) <= idx:
-            data.append(-1)
-        
-        data[idx] = self.status
-        
-        np.savetxt(data_file, np.array(data), fmt='%d')
+        self.save_to_file(base_dir, idx, file='data.txt')
+
+    def save_to_file(self, base_dir, idx, file='data.txt'):
+        update_row_file(os.path.join(base_dir, file), idx, np.array([float(self.status)]))
 
     def rand_init(device="cpu"):
         status = torch.tensor(np.random.choice([0, 1]), device=device)
@@ -617,6 +610,12 @@ class FFCStatusTorch:
         msg = Bool()
         msg.data = bool(self.status)
         return msg
+
+    def to(self, device):
+        self.device = device
+        if torch.is_tensor(self.status):
+            self.status = self.status.to(device)
+        return self
 
     def __repr__(self):
         return f"FFCStatusTorch(status={self.status}, stamp={self.stamp:.3f})"

@@ -3,7 +3,7 @@ import torch
 import numpy as np
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file, get_torch_dtype
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp, get_torch_dtype
 
 from geometry_msgs.msg import PoseArray, Pose, Point
 
@@ -85,13 +85,14 @@ class GoalArrayTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, self.goals.cpu().numpy())
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.txt".format(idx))
         data = np.loadtxt(fp)
         data = torch.tensor(data, dtype=torch.float64, device=device)
 
         gat = GoalArrayTorch.from_torch(data)
         
-        gat.stamp = read_timestamp_file(base_dir, idx)
+        gat.stamp = stamp
         gat.frame_id = read_info_file(base_dir,  'frame_id')
 
         return gat

@@ -8,7 +8,7 @@ import numpy as np
 from sensor_msgs.msg import PointCloud2, PointField
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from physics_atv_visual_mapping.localmapping.voxel.voxel_localmapper import VoxelGrid
 from physics_atv_visual_mapping.localmapping.metadata import LocalMapperMetadata
@@ -167,6 +167,7 @@ class VoxelGridTorch(TorchCoordinatorDataType):
         """define how to convert this dtype from a kitti file
         """
         ## load data from file
+        stamp = read_frame_stamp(base_dir, idx)
         h5_fp = os.path.join(base_dir, "{:08d}_data.hdf5".format(idx))
 
         if os.path.exists(h5_fp):
@@ -217,7 +218,7 @@ class VoxelGridTorch(TorchCoordinatorDataType):
         vgt = VoxelGridTorch(device=device)
         vgt.voxel_grid = voxel_grid
 
-        vgt.stamp = read_timestamp_file(base_dir, idx)
+        vgt.stamp = stamp
         vgt.frame_id = read_info_file(base_dir,  'frame_id')
 
         return vgt

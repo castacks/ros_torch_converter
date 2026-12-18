@@ -16,7 +16,7 @@ from tartandriver_utils.ros_utils import time_to_stamp
 from physics_atv_visual_mapping.feature_key_list import FeatureKeyList
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 class FrontierScoresTorch(TorchCoordinatorDataType): 
     """
@@ -109,6 +109,7 @@ class FrontierScoresTorch(TorchCoordinatorDataType):
     def from_kitti(base_dir, idx, device='cpu'):
         """define how to convert this dtype from a kitti file
         """
+        stamp = read_frame_stamp(base_dir, idx)
         data_fp = os.path.join(base_dir, "{:08d}_data.npz".format(idx))
         data = np.load(data_fp)
 
@@ -120,7 +121,7 @@ class FrontierScoresTorch(TorchCoordinatorDataType):
             device = device
         )
 
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir,  'frame_id')
 
         return res
