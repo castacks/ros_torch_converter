@@ -3,6 +3,8 @@ import enum
 
 import torch
 
+from ros_torch_converter.h5_utils import stage_frame, stage_topic
+
 INTERPOLATION_TYPES = set([
     'MATCH_TARGET',
     'UNCHANGED',
@@ -92,6 +94,36 @@ class TorchCoordinatorDataType(abc.ABC):
         which raises at a frame the topic has no message for.
         """
         pass
+
+    @classmethod
+    def from_h5(cls, h5_dir, topic, idx, device='cpu', **kwargs):
+        """
+        Load one frame of a topic from a packed HDF5 run
+
+        Args:
+            h5_dir (str): dir written by h5_utils.pack_run
+            topic (str): as group/name e.g. 'sensors/velodyne_1'
+            idx (int): frame to load
+            kwargs: see from_kitti of the datatype e.g. covariance
+        Returns:
+            data (cls): same as from_kitti on the KITTI dir of the run
+        """
+        return cls.from_kitti(stage_frame(h5_dir, topic, idx), idx, device=device, **kwargs)
+
+    @classmethod
+    def from_h5_interp(cls, h5_dir, topic, target_timestamp, device='cpu', **kwargs):
+        """
+        Interpolate a topic of a packed HDF5 run at any time
+
+        Args:
+            h5_dir (str): dir written by h5_utils.pack_run
+            topic (str): as group/name e.g. 'super_odometry/odometry'
+            target_timestamp (float): time to interpolate at
+            kwargs: see from_interp of the datatype e.g. tol
+        Returns:
+            data (cls): same as from_interp on the KITTI dir of the run
+        """
+        return cls.from_interp(stage_topic(h5_dir, topic), target_timestamp, device, **kwargs)
 
     @abc.abstractmethod
     def to(self, device):

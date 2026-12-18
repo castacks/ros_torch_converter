@@ -8,6 +8,8 @@ torch.manual_seed(37)
 import numpy as np
 
 from ros_torch_converter.converter import str_to_cvt_class
+from ros_torch_converter.datatypes.base import TimeSpec
+from ros_torch_converter.h5_utils import pack_run
 from ros_torch_converter.datatypes.transform import TransformTorch
 from ros_torch_converter.tf_manager import TfManager, TfGraph
 from tartandriver_utils.geometry_utils import htm_to_pose
@@ -15,6 +17,7 @@ from tartandriver_utils.geometry_utils import htm_to_pose
 """
 Basically, just check that:
     1. data = from_kitti(to_kitti(data))
+    1b. the same data comes back from the packed HDF5 run with from_h5
     2. transform lookups are invariant to tree root 
         (i.e. the root of the transform tree doesn't matter)
 
@@ -25,11 +28,14 @@ def setup():
     os.makedirs('test_data')
     for k in str_to_cvt_class.keys():
         os.makedirs(os.path.join('test_data', k))
+        os.makedirs(os.path.join('test_data_run', 'dtypes', k))
 
     yield
 
     print('cleaning up test data...')
     shutil.rmtree('test_data')
+    shutil.rmtree('test_data_run')
+    shutil.rmtree('test_data_h5', ignore_errors=True)
 
 def test_dtypes():
     for k, dtype_cls in str_to_cvt_class.items():
@@ -44,6 +50,30 @@ def test_dtypes():
 
             data.to_kitti(ddir, i)
             data2 = dtype_cls.from_kitti(ddir, i)
+
+            assert data == data2
+
+def test_dtypes_h5():
+    n_frames = 20
+    all_data = {}
+    for k, dtype_cls in str_to_cvt_class.items():
+        ddir = os.path.join('test_data_run', 'dtypes', k)
+        all_data[k] = [dtype_cls.rand_init() for i in range(n_frames)]
+        for i, data in enumerate(all_data[k]):
+            data.to_kitti(ddir, i)
+
+    np.savetxt(os.path.join('test_data_run', 'target_timestamps.txt'), np.arange(n_frames, dtype=float))
+    pack_run('test_data_run', 'test_data_h5')
+
+    for k, dtype_cls in str_to_cvt_class.items():
+        print(f'testing {k}...')
+
+        for i, data in enumerate(all_data[k]):
+            # a static dtype keeps one datapoint per run, so what was written
+            # at frame i is not what the KITTI dir gives back at frame i
+            if dtype_cls.time_spec == TimeSpec.STATIC:
+                data = dtype_cls.from_kitti(os.path.join('test_data_run', 'dtypes', k), i)
+            data2 = dtype_cls.from_h5('test_data_h5', f'dtypes/{k}', i)
 
             assert data == data2
 
