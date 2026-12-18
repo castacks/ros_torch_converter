@@ -1,6 +1,7 @@
 import os
 import yaml
 import numpy as np
+from numpy.typing import ArrayLike
 import torch
 
 import warnings
@@ -66,29 +67,54 @@ def read_info_file(base_dir, key, allow_missing=True, default_value="NULL"):
         else:
             raise Exception("Couldnt find frame file and allow_missing=False")
 
-def update_timestamp_file(base_dir, idx, stamp, file='timestamps.txt'):
+def update_timestamp_file(base_dir: str, idx: int, stamp: float, file='timestamps.txt'):
+    """
+    Write the stamp of one frame of a topic, growing the stamp file to it
+
+    Frames not written yet are nan, the same as a hole, so valid_frame_mask
+    masks them.
+
+    Args:
+        base_dir (str): topic dir e.g. <run>/sensors/thermal_left
+        idx (int): frame to write
+        stamp (float): its stamp
+        file (str): stamp file in base_dir
+    """
     timestamp_fp = os.path.join(base_dir, file)
 
     if os.path.exists(timestamp_fp):
         data = np.loadtxt(timestamp_fp)
         if data.size == 0:  # guard against empty file during concurrent write
-            timestamps = -np.ones(idx + 1)
+            timestamps = np.full(idx + 1, np.nan)
         else:
             timestamps = data.reshape(-1)
             if idx < timestamps.shape[0] and timestamps[idx] == stamp:
                 return  # already correct — no write needed (handles parallel workers reading pre-written files)
             if idx >= timestamps.shape[0]:
-                temp_timestamps = -np.ones(idx + 1)
+                temp_timestamps = np.full(idx + 1, np.nan)
                 temp_timestamps[:timestamps.shape[0]] = timestamps
                 timestamps = temp_timestamps
     else:
-        timestamps = -np.ones(idx + 1)
+        timestamps = np.full(idx + 1, np.nan)
 
     timestamps[idx] = stamp
     with open(timestamp_fp, 'w') as f:
         np.savetxt(f, timestamps)
 
-def read_timestamp_file(base_dir, idx, allow_missing=True, file='timestamps.txt'):
+def read_timestamp_file(base_dir: str, idx: int | ArrayLike, allow_missing=True, file='timestamps.txt'):
+    """
+    Read the stamp of one frame or of several frames of a topic
+
+    Args:
+        base_dir (str): topic dir e.g. <run>/sensors/thermal_left
+        idx (int | ArrayLike): one frame e.g. 5, or several frames as a
+            list, ndarray or Tensor of ints e.g. [5, 6, 7]
+        allow_missing (bool): give -1 when the topic has no stamp file
+        file (str): stamp file in base_dir
+    Returns:
+        stamp (float | ndarray): float for an int idx, else [len(idx)].
+            nan where the topic has no message
+    """
     timestamp_fp = os.path.join(base_dir, file)
     if not os.path.exists(timestamp_fp):
         if allow_missing:
@@ -168,12 +194,12 @@ def pad_remaining_rows(fp: str, n_rows: int):
         np.savetxt(fp, np.concatenate([data, pad], axis=0))
 
 
-def valid_frames(run_dir: str, topics: list) -> np.ndarray:
+def valid_frame_mask(run_dir: str, topics: list) -> np.ndarray:
     """
     Get which frames of a KITTI run have every given topic
 
-    A frame without a message for a topic has nan in that topic's
-    timestamps.txt. A topic the run does not have is valid nowhere.
+    A frame without a message for a topic (a hole) has nan in that topic's
+    timestamps.txt.
 
     Args:
         run_dir (str): KITTI run dir
@@ -189,3 +215,24 @@ def valid_frames(run_dir: str, topics: list) -> np.ndarray:
             return np.zeros(n_frames, dtype=bool)
         valid = valid & np.isfinite(np.loadtxt(timestamp_fp).reshape(-1))
     return valid
+
+
+def read_frame_stamp(base_dir: str, idx: int | ArrayLike):
+    """
+    Read the stamp of the frame a from_kitti is about to load
+
+    Every from_kitti reads its stamp here before its data, so each datatype
+    fails the same way at a hole. Readers skip holes with valid_frame_mask, which
+    masks by the same nan stamp.
+
+    Args:
+        base_dir (str): topic dir e.g. <run>/sensors/thermal_left
+        idx (int | ArrayLike): one frame e.g. 5 as from_kitti gets, or
+            several frames as a list, ndarray or Tensor of ints e.g.
+            [5, 6, 7] as from_kitti_multi gets. Raises if any is a hole
+    Returns:
+        stamp (float | ndarray): float for an int idx, else [len(idx)]
+    """
+    stamp = read_timestamp_file(base_dir, idx)
+    assert np.all(np.isfinite(stamp)), f"{base_dir} has no message at frame {idx}, mask holes with valid_frame_mask"
+    return stamp

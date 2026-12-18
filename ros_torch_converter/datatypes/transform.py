@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
@@ -107,6 +107,7 @@ class TransformTorch(TorchCoordinatorDataType):
     def from_kitti(base_dir, idx, device='cpu'):
         """define how to convert this dtype from a kitti file
         """
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "data.txt")
         _data = np.loadtxt(fp).reshape(-1, 12)[idx]
         H = np.eye(4)
@@ -117,7 +118,7 @@ class TransformTorch(TorchCoordinatorDataType):
 
         tft = TransformTorch.from_torch(H, child_frame_id)
 
-        tft.stamp = read_timestamp_file(base_dir, idx)
+        tft.stamp = stamp
         tft.frame_id = read_info_file(base_dir,  'frame_id')
 
         return tft

@@ -4,7 +4,7 @@ import torch
 import numpy as np
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from sensor_msgs.msg import CameraInfo
 
@@ -65,13 +65,14 @@ class IntrinsicsTorch(TorchCoordinatorDataType):
         np.savetxt(save_fp, self.intrinsics.cpu().numpy().flatten())
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         res = IntrinsicsTorch(device=device)
 
         fp = os.path.join(base_dir, "data.txt".format(idx))
         data = np.loadtxt(fp).reshape(3, 3)
 
         res.intrinsics = torch.tensor(data).float().to(device)
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir,  'frame_id')
 
         return res
@@ -180,6 +181,7 @@ class CameraInfoTorch(TorchCoordinatorDataType):
             yaml.dump(data, f, default_flow_style=False)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         res = CameraInfoTorch(device=device)
 
         fp = os.path.join(base_dir, "data.yaml".format(idx))
@@ -194,7 +196,7 @@ class CameraInfoTorch(TorchCoordinatorDataType):
         res.width = data['width']
         res.height = data['height']
         
-        res.stamp = read_timestamp_file(base_dir, idx)
+        res.stamp = stamp
         res.frame_id = read_info_file(base_dir,  'frame_id')
 
         return res

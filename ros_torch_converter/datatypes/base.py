@@ -1,6 +1,8 @@
 import abc
 import enum
 
+import torch
+
 INTERPOLATION_TYPES = set([
     'MATCH_TARGET',
     'UNCHANGED',
@@ -85,6 +87,9 @@ class TorchCoordinatorDataType(abc.ABC):
     @abc.abstractmethod
     def from_kitti(self, base_dir, idx, device):
         """define how to convert this dtype from a kitti file
+
+        Read the stamp first with ros_torch_converter.utils.read_frame_stamp,
+        which raises at a frame the topic has no message for.
         """
         pass
 
@@ -93,6 +98,19 @@ class TorchCoordinatorDataType(abc.ABC):
         """define how to move this datatype to CPU/GPU
         """
         pass
+
+    def float(self):
+        """
+        Cast every float tensor of this datatype to float32
+
+        KITTI files keep float64 for topics saved with dtype float64 e.g.
+        odometry, goals, paths, poses. Consumers that run in float32 e.g.
+        torch_coordinator nodes call this on what they read.
+        """
+        for k, v in vars(self).items():
+            if torch.is_tensor(v) and v.is_floating_point():
+                setattr(self, k, v.float())
+        return self
 
     def cpu(self):
         return self.to('cpu')

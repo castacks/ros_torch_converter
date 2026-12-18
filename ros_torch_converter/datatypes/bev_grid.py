@@ -11,7 +11,7 @@ import numpy as np
 import ros2_numpy_cpp
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from physics_atv_visual_mapping.localmapping.bev.bev_localmapper import BEVGrid
 from physics_atv_visual_mapping.localmapping.metadata import LocalMapperMetadata
@@ -309,6 +309,7 @@ class BEVGridTorch(TorchCoordinatorDataType):
 
     def from_kitti(base_dir, idx, device='cpu'):
         ## load data from file
+        stamp = read_frame_stamp(base_dir, idx)
         h5_fp = os.path.join(base_dir, "{:08d}_data.hdf5".format(idx))
 
         if os.path.exists(h5_fp):
@@ -344,7 +345,7 @@ class BEVGridTorch(TorchCoordinatorDataType):
         bev_grid.data = torch.tensor(data, dtype=torch.float, device=device)
         
         bgt = BEVGridTorch.from_bev_grid(bev_grid)
-        bgt.stamp = read_timestamp_file(base_dir, idx)
+        bgt.stamp = stamp
         bgt.frame_id = read_info_file(base_dir,  'frame_id')
         return bgt
     

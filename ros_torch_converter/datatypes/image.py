@@ -17,7 +17,7 @@ from tartandriver_utils.ros_utils import stamp_to_time, time_to_stamp
 from physics_atv_visual_mapping.feature_key_list import FeatureKeyList
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 class ImageTorch(TorchCoordinatorDataType):
     """
@@ -102,13 +102,14 @@ class ImageTorch(TorchCoordinatorDataType):
         cv2.imwrite(save_fp, img)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.png".format(idx))
         img = ImageTorch(device=device)
         img_data = cv2.imread(fp)
         # img_data = cv2.CvtColor(img_data, cv2.COLOR_BGR2RGB)
         img.image = torch.tensor(img_data, device=device).float() / 255.
 
-        img.stamp = read_timestamp_file(base_dir, idx)
+        img.stamp = stamp
         img.frame_id = read_info_file(base_dir,  'frame_id')
         return img
 
@@ -358,13 +359,14 @@ class ThermalImageTorch(TorchCoordinatorDataType):
         cv2.imwrite(save_fp, img)
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.png".format(idx))
         img = ThermalImageTorch(device=device)
         img_np = cv2.imread(fp)
         img_np = cv2.cvtColor(img_np, cv2.COLOR_BGR2RGB)
         img.image = torch.tensor(img_np, dtype=torch.float32, device=device) / 255.
         
-        img.stamp = read_timestamp_file(base_dir, idx)
+        img.stamp = stamp
         img.frame_id = read_info_file(base_dir,  'frame_id')
         return img
 
@@ -474,6 +476,7 @@ class Thermal16bitImageTorch(TorchCoordinatorDataType):
         cv2.imwrite(save_fp, img_np, [cv2.IMWRITE_PNG_COMPRESSION, 0])
 
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.png".format(idx))
         img = Thermal16bitImageTorch(device=device)
         img_np = cv2.imread(fp, cv2.IMREAD_UNCHANGED)
@@ -481,7 +484,7 @@ class Thermal16bitImageTorch(TorchCoordinatorDataType):
             img_np = img_np[..., np.newaxis]
         img.image = torch.tensor(img_np, dtype=torch.float32, device=device)
         
-        img.stamp = read_timestamp_file(base_dir, idx)
+        img.stamp = stamp
         img.frame_id = read_info_file(base_dir,  'frame_id')
         return img
 
@@ -598,6 +601,7 @@ class FeatureImageTorch(TorchCoordinatorDataType):
         """define how to convert this dtype from a kitti file
         """
          ## load data from file
+        stamp = read_frame_stamp(base_dir, idx)
         h5_fp = os.path.join(base_dir, "{:08d}_data.hdf5".format(idx))
 
         if os.path.exists(h5_fp):
@@ -619,7 +623,7 @@ class FeatureImageTorch(TorchCoordinatorDataType):
         data = torch.tensor(data, dtype=torch.float, device=device)
 
         img = FeatureImageTorch.from_torch(data, feature_keys)
-        img.stamp = read_timestamp_file(base_dir, idx)
+        img.stamp = stamp
         img.frame_id = read_info_file(base_dir,  'frame_id')
 
         return img

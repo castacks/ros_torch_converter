@@ -5,7 +5,7 @@ import numpy as np
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
 from ros_torch_converter.utils import (
     update_info_file, update_timestamp_file,
-    read_info_file, read_timestamp_file
+    read_info_file, read_frame_stamp
 )
 
 from visualization_msgs.msg import Marker, MarkerArray
@@ -212,6 +212,7 @@ class MarkerArrayTorch(TorchCoordinatorDataType):
 
     @staticmethod
     def from_kitti(base_dir, idx, device='cpu'):
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, f"{idx:08d}.txt")
         data = np.loadtxt(fp)
 
@@ -220,8 +221,8 @@ class MarkerArrayTorch(TorchCoordinatorDataType):
         scs = torch.tensor(data[:, 7:10], device=device).float()
 
         mat = MarkerArrayTorch.from_torch(pts, cols, scs)
-        mat.stamp = read_timestamp_file(base_dir, idx)
-        mat.frame_id = read_info_file(base_dir, idx, 'frame_id')
+        mat.stamp = stamp
+        mat.frame_id = read_info_file(base_dir, 'frame_id')
         return mat
 
     def rand_init(device='cpu'):

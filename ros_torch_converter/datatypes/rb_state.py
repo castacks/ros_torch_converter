@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation as R
 from tartandriver_utils.geometry_utils import TrajectoryInterpolator, MultiDimensionalInterpolator
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, update_row_file, read_info_file, read_timestamp_file, get_torch_dtype
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, update_row_file, read_info_file, read_frame_stamp, get_torch_dtype
 
 from nav_msgs.msg import Odometry
 
@@ -196,6 +196,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         Returns:
             rbst (OdomRBStateTorch): float64 state [13]
         """
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "data.txt")
         state = np.loadtxt(fp).reshape(-1, 13)[idx]
         state = torch.tensor(state, dtype=torch.float64, device=device)
@@ -204,7 +205,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
 
         rbst = OdomRBStateTorch.from_torch(state, child_frame_id)
 
-        rbst.stamp = read_timestamp_file(base_dir, idx)
+        rbst.stamp = stamp
         rbst.frame_id = read_info_file(base_dir, 'frame_id')
 
         if covariance:
@@ -218,7 +219,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         states = np.loadtxt(fp).reshape(-1, 13)[idxs]
         states = torch.tensor(states, dtype=torch.float64, device=device)
 
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_id = read_info_file(base_dir, 'frame_id')
         child_frame_id = read_info_file(base_dir, 'child_frame_id')
 

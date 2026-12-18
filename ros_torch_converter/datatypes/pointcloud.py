@@ -15,7 +15,7 @@ from tartandriver_utils.ros_utils import stamp_to_time, time_to_stamp
 from physics_atv_visual_mapping.feature_key_list import FeatureKeyList
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file, read_pointcloud2_fields
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp, read_pointcloud2_fields
 
 XYZ_KEYS = FeatureKeyList(label=['x', 'y', 'z'], metainfo=['raw'] * 3)
 RGB_KEYS = FeatureKeyList(label=['r', 'g', 'b'], metainfo=['raw'] * 3)
@@ -210,6 +210,7 @@ class PointCloudTorch(TorchCoordinatorDataType):
         Returns:
             pc (PointCloudTorch): pts [N x 3], features [N x F]
         """
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "{:08d}.npy".format(idx))
 
         pts = torch.tensor(np.load(fp), device=device).float()
@@ -223,7 +224,7 @@ class PointCloudTorch(TorchCoordinatorDataType):
             pc.features = pts[:, 3:]
             pc.feature_keys = column_keys[3:]
 
-        pc.stamp = read_timestamp_file(base_dir, idx)
+        pc.stamp = stamp
         pc.frame_id = read_info_file(base_dir,  'frame_id')
 
         return pc
@@ -405,6 +406,7 @@ class FeaturePointCloudTorch(TorchCoordinatorDataType):
     def from_kitti(base_dir, idx, device='cpu'):
         """define how to convert this dtype from a kitti file
         """
+        stamp = read_frame_stamp(base_dir, idx)
         h5_fp = os.path.join(base_dir, "{:08d}_data.hdf5".format(idx))
 
         if os.path.exists(h5_fp):
@@ -430,7 +432,7 @@ class FeaturePointCloudTorch(TorchCoordinatorDataType):
 
         fpct = FeaturePointCloudTorch.from_torch(pts=pts, features=features, mask=mask, feature_keys=feature_keys)
 
-        fpct.stamp = read_timestamp_file(base_dir, idx)
+        fpct.stamp = stamp
         fpct.frame_id = read_info_file(base_dir,  'frame_id')
 
         return fpct

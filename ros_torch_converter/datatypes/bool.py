@@ -6,7 +6,7 @@ from tartandriver_utils.geometry_utils import MultiDimensionalInterpolator
 from tartandriver_utils.ros_utils import stamp_to_time, time_to_stamp
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_timestamp_file
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
 
 from core_interfaces.msg import BoolStamped
 
@@ -78,8 +78,9 @@ class BoolTorch(TorchCoordinatorDataType):
         """
         Read one frame of a KITTI bool topic
 
-        A frame with no message is a nan row, which has no bool value. Mask
-        such frames with ros_torch_converter.utils.valid_frames.
+        A frame with no message is a nan row, which has no bool value, so
+        the stamp read raises there as for every datatype. Mask such frames
+        with ros_torch_converter.utils.valid_frame_mask.
 
         Args:
             base_dir (str): topic dir e.g. <run>/autonomy/intervention
@@ -87,15 +88,15 @@ class BoolTorch(TorchCoordinatorDataType):
         Returns:
             out (BoolTorch): data []
         """
+        stamp = read_frame_stamp(base_dir, idx)
         fp = os.path.join(base_dir, "data.txt")
 
         data = np.loadtxt(fp).reshape(-1)[idx]
-        assert not np.isnan(data), f"{base_dir} has no message at frame {idx}, mask holes with valid_frames"
 
         out = BoolTorch(device=device)
         out.data = torch.tensor(data, device=device).bool()
 
-        out.stamp = read_timestamp_file(base_dir, idx)
+        out.stamp = stamp
         out.frame_id = read_info_file(base_dir,  'frame_id')
 
         return out
@@ -105,7 +106,7 @@ class BoolTorch(TorchCoordinatorDataType):
 
         data = np.loadtxt(fp).reshape(-1)[idxs]
         data = torch.tensor(data, device=device).float()
-        stamps = read_timestamp_file(base_dir, idxs)
+        stamps = read_frame_stamp(base_dir, idxs)
         frame_ids = read_info_file(base_dir,'frame_id')
 
         out = [BoolTorch.from_kitti(x) for x in data]
