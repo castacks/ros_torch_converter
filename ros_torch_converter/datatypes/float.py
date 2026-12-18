@@ -5,7 +5,7 @@ import numpy as np
 from tartandriver_utils.geometry_utils import MultiDimensionalInterpolator
 
 from ros_torch_converter.datatypes.base import TorchCoordinatorDataType, TimeSpec, TimeSpec
-from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp
+from ros_torch_converter.utils import update_info_file, update_timestamp_file, read_info_file, read_frame_stamp, update_row_file
 
 from std_msgs.msg import Float32
 
@@ -82,22 +82,7 @@ class Float32Torch(TorchCoordinatorDataType):
         self.save_to_file(base_dir, idx, file='interp_data.txt')
 
     def save_to_file(self, base_dir, idx, file='data.txt'):
-        save_fp = os.path.join(base_dir, file)
-        if not os.path.exists(save_fp):
-            data = float('nan') * np.ones([idx+1])
-        else:
-            #need to reshape for 1-row data
-            data = np.loadtxt(save_fp).reshape(-1)
-
-        if data.shape[0] < (idx+1):
-            data_new = float('nan') * np.ones([idx+1])
-            data_new[:data.shape[0]] = data
-            data = data_new
-
-        # cannot populate 1D data with array. Must be scalar
-        data[idx] = self.data.cpu().numpy().item()
-
-        np.savetxt(save_fp, data)
+        update_row_file(base_dir, idx, self.data.cpu().numpy().reshape(-1), file=file)
 
     def from_kitti(base_dir, idx, device='cpu'):
         stamp = read_frame_stamp(base_dir, idx)

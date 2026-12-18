@@ -163,7 +163,7 @@ class ImuTorch(TorchCoordinatorDataType):
         update_info_file(base_dir, "frame_id", self.frame_id)
         self.save_to_file(base_dir, idx, file='data.txt')
         if len(self.covariance) > 0:
-            update_row_file(os.path.join(base_dir, 'covariance.txt'), idx, self.covariance.flatten().cpu().numpy())
+            update_row_file(base_dir, idx, self.covariance.flatten().cpu().numpy(), file='covariance.txt')
 
     def to_kitti_interp(self, base_dir, idx):
         update_timestamp_file(base_dir, idx, self.stamp, file='interp_timestamps.txt')
@@ -172,7 +172,7 @@ class ImuTorch(TorchCoordinatorDataType):
 
     def save_to_file(self, base_dir, idx, file='data.txt'):
         data = torch.cat([self.orientation, self.angular_velocity, self.linear_acceleration])
-        update_row_file(os.path.join(base_dir, file), idx, data.cpu().numpy())
+        update_row_file(base_dir, idx, data.cpu().numpy(), file=file)
 
     def from_kitti(base_dir, idx, device="cpu", covariance=False):
         """
@@ -588,7 +588,7 @@ class FFCStatusTorch(TorchCoordinatorDataType):
         self.save_to_file(base_dir, idx, file='data.txt')
 
     def save_to_file(self, base_dir, idx, file='data.txt'):
-        update_row_file(os.path.join(base_dir, file), idx, np.array([float(self.status)]))
+        update_row_file(base_dir, idx, np.array([float(self.status)]), file=file)
 
     def rand_init(device="cpu"):
         status = torch.tensor(np.random.choice([0, 1]), device=device)

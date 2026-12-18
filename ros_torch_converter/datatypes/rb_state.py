@@ -174,7 +174,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         update_info_file(base_dir, 'child_frame_id', self.child_frame_id)
         self.save_to_file(base_dir, idx, file='data.txt')
         if len(self.covariance) > 0:
-            update_row_file(os.path.join(base_dir, 'covariance.txt'), idx, self.covariance.flatten().cpu().numpy())
+            update_row_file(base_dir, idx, self.covariance.flatten().cpu().numpy(), file='covariance.txt')
 
     def to_kitti_interp(self, base_dir, idx):
         update_timestamp_file(base_dir, idx, self.stamp, file='interp_timestamps.txt')
@@ -183,7 +183,7 @@ class OdomRBStateTorch(TorchCoordinatorDataType):
         self.save_to_file(base_dir, idx, file='interp_data.txt')
 
     def save_to_file(self, base_dir, idx, file='data.txt'):
-        update_row_file(os.path.join(base_dir, file), idx, self.state.cpu().numpy())
+        update_row_file(base_dir, idx, self.state.cpu().numpy(), file=file)
 
     def from_kitti(base_dir, idx, device='cpu', covariance=False):
         """

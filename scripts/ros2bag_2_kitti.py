@@ -25,7 +25,7 @@ from ros_torch_converter.converter import str_to_cvt_class
 from ros_torch_converter.tf_manager import TfManager
 from ros_torch_converter.datatypes.base import TimeSpec
 from ros_torch_converter.datatypes.intrinsics import CameraInfoTorch
-from ros_torch_converter.utils import pad_remaining_rows
+from ros_torch_converter.utils import pad_remaining_rows, buffered_text_files
 
 """
 Script to create kitti-formatted datasets from ros2 bags
@@ -245,7 +245,8 @@ def process_cvt_entry_wrapper(args_tuple):
 
     # note that behavior is non-deterministic if a topic has multiple msgs with the same timestamp
     try:
-        with AnyReader([bagpath], default_typestore=typestore) as reader:
+        # buffered_text_files means text files of the topic are written once, when the bag pass is over
+        with AnyReader([bagpath], default_typestore=typestore) as reader, buffered_text_files():
             matching_connections = [x for x in reader.connections if x.topic == topic]
 
             if not matching_connections:

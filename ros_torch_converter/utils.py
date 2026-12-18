@@ -1,10 +1,12 @@
 import os
+import fcntl
 import yaml
 import numpy as np
 from numpy.typing import ArrayLike
 import torch
 
 import warnings
+from contextlib import contextmanager
 
 from tartandriver_utils.os_utils import load_yaml, save_yaml
 
@@ -31,7 +33,40 @@ def get_torch_dtype(dtype) -> torch.dtype:
     """
     return getattr(torch, dtype) if isinstance(dtype, str) else dtype
 
+# pending text writes while buffered_text_files is open, None = write on every call
+#  rows: {file: {'fmt': str, 'fill': float, 'rows': {frame: row}}}
+#  info: {topic dir: {key: value}}
+_text_buffer = None
+
+
+@contextmanager
+def buffered_text_files():
+    """
+    Hold row, timestamp and info writes in memory and write each file once
+
+    Writing a frame otherwise re-reads and re-writes the whole text file, so a
+    long run spends most of its time on files it already wrote. The files on
+    disk end up the same.
+    """
+    global _text_buffer
+    assert _text_buffer is None, "buffered_text_files is already open"
+    _text_buffer = {'rows': {}, 'info': {}}
+    try:
+        yield
+    finally:
+        pending, _text_buffer = _text_buffer, None
+        for fp, entry in pending['rows'].items():
+            write_rows(fp, entry['rows'], entry['fmt'], entry['fill'])
+        for base_dir, info in pending['info'].items():
+            for key, value in info.items():
+                update_info_file(base_dir, key, value)
+
+
 def update_info_file(base_dir, key, value):
+    if _text_buffer is not None:
+        _text_buffer['info'].setdefault(base_dir, {})[key] = value
+        return
+
     info_fp = os.path.join(base_dir, 'info.yaml')
 
     if os.path.exists(info_fp):
@@ -80,26 +115,7 @@ def update_timestamp_file(base_dir: str, idx: int, stamp: float, file='timestamp
         stamp (float): its stamp
         file (str): stamp file in base_dir
     """
-    timestamp_fp = os.path.join(base_dir, file)
-
-    if os.path.exists(timestamp_fp):
-        data = np.loadtxt(timestamp_fp)
-        if data.size == 0:  # guard against empty file during concurrent write
-            timestamps = np.full(idx + 1, np.nan)
-        else:
-            timestamps = data.reshape(-1)
-            if idx < timestamps.shape[0] and timestamps[idx] == stamp:
-                return  # already correct — no write needed (handles parallel workers reading pre-written files)
-            if idx >= timestamps.shape[0]:
-                temp_timestamps = np.full(idx + 1, np.nan)
-                temp_timestamps[:timestamps.shape[0]] = timestamps
-                timestamps = temp_timestamps
-    else:
-        timestamps = np.full(idx + 1, np.nan)
-
-    timestamps[idx] = stamp
-    with open(timestamp_fp, 'w') as f:
-        np.savetxt(f, timestamps)
+    update_row_file(base_dir, idx, np.array([stamp]), file=file)
 
 def read_timestamp_file(base_dir: str, idx: int | ArrayLike, allow_missing=True, file='timestamps.txt'):
     """
@@ -152,29 +168,58 @@ def read_pointcloud2_fields(msg, names: list) -> np.ndarray:
     return np.stack([points[n].astype(np.float32) for n in names], axis=-1)
 
 
-def update_row_file(fp: str, idx: int, row: np.ndarray):
+def update_row_file(base_dir: str, idx: int, row: np.ndarray, file='data.txt', fmt='%.18e', fill=np.nan):
     """
     Write one frame's row into a per-frame text file
 
-    Frames not written yet are nan rows.
+    Frames not written yet are fill rows. Inside buffered_text_files the row
+    is held and the file is written when that closes.
+
+    Args:
+        base_dir (str): topic dir e.g. <run>/sensors/novatel_gps_odom
+        idx (int): frame to write
+        row (ndarray): values of that frame [D]
+        file (str): file in base_dir with one row per frame
+        fmt (str): number format, see np.savetxt
+        fill (float): value of a frame not written yet
+    """
+    fp = os.path.join(base_dir, file)
+    idx, row = int(idx), np.asarray(row, dtype=np.float64).reshape(-1) # row data alwyas published flat
+    if _text_buffer is None:
+        write_rows(fp, {idx: row}, fmt, fill)
+        return
+    entry = _text_buffer['rows'].setdefault(fp, {'fmt': fmt, 'fill': fill, 'rows': {}})
+    entry['rows'][idx] = row
+
+
+def write_rows(fp: str, rows: dict, fmt='%.18e', fill=np.nan):
+    """
+    Write frames' rows into a per-frame text file, keeping the rows it has
 
     Args:
         fp (str): file with one row per frame e.g. <topic dir>/data.txt
-        idx (int): frame to write
-        row (ndarray): values of that frame [D]
+        rows (dict[int, ndarray]): row per frame to write [D]
+        fmt (str): number format, see np.savetxt
+        fill (float): value of a frame not written yet
     """
-    n_cols = row.shape[0]
-    if os.path.exists(fp):
-        data = np.loadtxt(fp).reshape(-1, n_cols)  # reshape for 1-row data
-    else:
-        data = np.full((idx + 1, n_cols), np.nan)
-
-    if data.shape[0] < idx + 1:
-        pad = np.full((idx + 1 - data.shape[0], n_cols), np.nan)
-        data = np.concatenate([data, pad], axis=0)
-
-    data[idx] = row
-    np.savetxt(fp, data)
+    idxs = np.array(sorted(rows))
+    new = np.stack([rows[i] for i in idxs])
+    # locked bc the shards of one topic write the same file
+    with open(fp, 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')  # an empty file is a new one
+            data = np.loadtxt(f).reshape(-1, new.shape[1])
+        if data.shape[0] > idxs[-1] and np.array_equal(data[idxs], new, equal_nan=True):
+            return
+        if data.shape[0] < idxs[-1] + 1:
+            pad = np.full((idxs[-1] + 1 - data.shape[0], new.shape[1]), fill)
+            data = np.concatenate([data, pad], axis=0)
+        data[idxs] = new
+        f.seek(0)
+        f.truncate()
+        np.savetxt(f, data, fmt=fmt)
 
 
 def pad_remaining_rows(fp: str, n_rows: int):
